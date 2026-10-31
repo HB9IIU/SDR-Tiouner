@@ -141,6 +141,10 @@ std::vector<DeviceInfo> listNativeDevices(std::string& err);
 std::unique_ptr<IqSource> makeNativeSource(const DeviceInfo& d);
 // Every radio found: HackRF first, then the native ones, then the SoapySDR ones (a radio found natively is not listed again through SoapySDR).
 std::vector<DeviceInfo> listRadios(std::string& err);
+// The fastest rate this radio keeps up with right now, in Hz, and what limits it (note). A PlutoSDR is measured over its actual connection
+// (each rate is streamed for half a second and the samples counted, up to the converter's 61.44 Msps); any other radio gives what its
+// driver reports (maxRateHz). 0 = unknown, or the radio could not be opened (note says why). Takes a few seconds: not for a UI thread.
+double measureMaxRate(const DeviceInfo& d, std::string& note);
 std::unique_ptr<IqSource> makeSource(const DeviceInfo& d);
 
 // File format helpers (sidecar-free for now): .cs8 interleaved signed 8-bit IQ, .cu8 unsigned, .cf32 float.

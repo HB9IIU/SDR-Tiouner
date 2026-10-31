@@ -237,6 +237,7 @@ int main(int argc, char** argv) {
                 "  ---------------------------------------------------------------\n\n" << std::flush;
         }
         bool demo = false, open = true, bothS2 = false;
+        bool detectMax = false;   // --detect-max: measure the fastest rate each plugged-in radio keeps up with, print it and exit
         std::string iqFile; double iqRate = 0;   // --iq-file <cf32 file> <Msps>: a recording offered as a radio (tests)
         fs::path executable = fs::absolute(argv[0]).parent_path(), configPath = executable / "multi-receiver.ini";
         for (int i = 1; i < argc; ++i) {
@@ -244,9 +245,20 @@ int main(int argc, char** argv) {
             if (arg == "--demo") demo = true;
             else if (arg == "--demo-s2") { demo = true; bothS2 = true; }
             else if (arg == "--no-open") open = false;
+            else if (arg == "--detect-max") detectMax = true;
             else if (arg == "--iq-file" && i + 2 < argc) { iqFile = argv[++i]; iqRate = std::atof(argv[++i]) * 1e6; }   // a cf32 recording (tests): listed as a radio
             else if (arg == "--config" && i + 1 < argc) configPath = fs::path(std::u8string(reinterpret_cast<const char8_t*>(argv[++i])));
             else { std::cerr << "Usage: SDR-Tiouner.exe [--demo | --demo-s2] [--no-open] [--config file]\n"; return 1; }
+        }
+        if (detectMax) {   // a read-only look at what each radio can do: nothing is started or saved
+            std::string scanError; const auto found = listRadios(scanError);
+            if (found.empty()) std::cout << "No radio found. " << scanError << '\n';
+            for (const auto& d : found) {
+                std::string note; const double hz = measureMaxRate(d, note);
+                std::cout << "  " << d.name << ": ";
+                if (hz > 0) std::cout << hz / 1e6 << " Msps (" << note << ")\n"; else std::cout << "unknown (" << note << ")\n";
+            }
+            return 0;
         }
         auto settings = load(configPath);
         if (demo) {

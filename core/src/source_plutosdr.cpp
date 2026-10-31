@@ -3,6 +3,7 @@
 #endif
 // Native driver for the PlutoSDR: the radio's own library is loaded at run time when it is installed. See native_common.h.
 #include "dect2/rate_choice.h"
+#include "dect2/ring.h"
 #include "native_common.h"
 #ifdef _WIN32
 #include <winsock2.h>
@@ -718,4 +719,38 @@ std::unique_ptr<IqSource> makePluto(const DeviceInfo& d) {
 }
 
 } // namespace native
+
+double measureMaxRate(const DeviceInfo& d, std::string& note) {
+    if (!(d.board == "pluto" && d.kind == DeviceInfo::Native)) {
+        note = d.maxRateHz > 0 ? "the radio's driver limit" : "not known";
+        return d.maxRateHz;
+    }
+    // The radio is run the way a receiver runs it, one rate after another going up, and the samples it really delivers in a second are counted:
+    // the first rate it cannot keep up with ends the climb (a radio that cannot be kept up with loses blocks on its own side, without an error).
+    double best = 0;
+    std::string why;
+    for (double c : {2.5e6, 4e6, 5e6, 6e6, 8e6, 10e6, 12.5e6, 15e6, 20e6, 25e6, 30e6, 40e6, 50e6, 61.44e6}) {
+        auto src = makeSource(d);
+        IqRing ring;
+        TuneSettings s;
+        s.sampleRate = c;
+        std::string err;
+        if (!src || !src->start(s, ring, err)) { why = err.empty() ? "the radio did not start" : err; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));   // the first blocks only fill the pipe
+        uint64_t o0 = 0, o1 = 0; int64_t t0 = 0, t1 = 0; size_t n = 0;
+        ring.lastWrite(o0, t0, n);
+        const auto w0 = std::chrono::steady_clock::now();
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        ring.lastWrite(o1, t1, n);
+        const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
+        const double got = dt > 0 ? (double)(o1 - o0) / dt : 0;
+        const double rate = src->sampleRate();
+        src->stop();
+        if (got >= rate * 0.96 && got > 0) best = rate;
+        else { why = "at " + std::to_string(c / 1e6) + " Msps only " + std::to_string(got / 1e6) + " Msps arrived"; break; }
+    }
+    note = best >= 61.4e6 ? "the connection carries the converter's full 61.44 Msps" : best > 0 ? "the connection (not the radio) limits it: " + why : why;
+    return best;
+}
+
 } // namespace dect2
