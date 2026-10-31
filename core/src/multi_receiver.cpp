@@ -281,6 +281,7 @@ bool MultiReceiver::start(const DeviceInfo& device, TuneSettings tune, std::stri
     // it can do, instead of being refused: the capture is then narrower (see MultiReceiver::alignTargetsMhz)
     if (device.maxRateHz > 0 && device.maxRateHz < tune.sampleRate) tune.sampleRate = std::min(device.maxRateHz, device.board == "rtlsdr" ? 2.4e6 : device.maxRateHz);
     tune.bandwidthMhz = 9; tune.basebandFilterHz = p_->config.filterHz > 0 ? p_->config.filterHz : 8e6;
+    if (p_->config.cs8) tune.radio["iqformat"] = "cs8";
     tune.radio["linklimit"] = "1";   // a radio whose link cannot carry the rate runs at the highest it can (PlutoSDR); the capture is then narrower
         // The HackRF takes its three stages, not the total: split it now, or the radio starts on its default stages until the gain is next changed
     if (device.kind == DeviceInfo::HackRF) { const auto s = gainForTotal((int)std::clamp(tune.gainDb, 0.0, 100.0)); tune.lnaDb = s.lna; tune.vgaDb = s.vga; tune.ampOn = s.amp; }

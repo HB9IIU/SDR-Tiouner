@@ -409,7 +409,7 @@ protected:
     // The highest rate this Pluto's link (USB 2, 100 Mbit Ethernet, gigabit...) carries without losing samples, at most `want`: each candidate
     // rate is run for half a second and the bytes that arrive are counted. A radio that cannot be kept up with loses blocks on its own side
     // without any error, and a decoder cannot lock on a stream full of holes. The result is remembered per address for this run.
-    double probeLink(double want, std::string& note) {
+    double probeLink(double want, bool cs8, std::string& note) {
         static std::mutex mu;
         static std::map<std::string, std::pair<double, std::chrono::steady_clock::time_point>> known;
         {   // a result is used for 15 s (a radio that is opened again at once, after a stop or an unplug), then it is measured again
@@ -420,7 +420,7 @@ protected:
         std::vector<double> cand{want};
         for (double c : {10e6, 8e6, 6e6, 5e6, 4e6, 3e6, 2.5e6}) if (c < want * 0.999) cand.push_back(c);
         iio().channel_enable(i_);
-        iio().channel_enable(q_);
+        if (cs8) iio().channel_disable(q_); else iio().channel_enable(q_);   // CS8: one channel enabled = 8-bit I/Q pairs
         double best = 2.1e6;
         for (double c : cand) {
             if (iio().channel_attr_write_longlong(rxCh_, "sampling_frequency", (long long)std::llround(c)) != 0) continue;
@@ -436,7 +436,7 @@ protected:
                 dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             }
             iio().buffer_destroy(b);
-            const double got = dt > 0 ? bytes / 4.0 / dt : 0;   // 4 bytes per I/Q sample
+            const double got = dt > 0 ? bytes / (cs8 ? 2.0 : 4.0) / dt : 0;   // 4 bytes per I/Q sample (CS8: 2)
             if (got >= c * 0.96) { best = c; break; }
         }
         {
@@ -459,7 +459,7 @@ protected:
             if (firOn_) setFir(false);   // a rate chosen now may not be one for the FIR
             if (radioFlag(s, "linklimit") && !wantsFir(s.sampleRate)) {   // the receiver needs every sample: no more than the link carries
                 std::string note;
-                want = probeLink(want, note);
+                want = probeLink(want, tezuka_ && radioOption(s, "iqformat", "cs16") == "cs8", note);
                 if (!note.empty()) { fprintf(stderr, "%s\n", note.c_str()); fflush(stderr); if (err.empty()) err = note; }
             }
             if (wantsFir(s.sampleRate)) {

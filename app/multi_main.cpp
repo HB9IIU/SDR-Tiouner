@@ -114,6 +114,7 @@ Settings load(const fs::path& path) {
             else if (key == "lnb_mhz") settings.capture.lnbHz = v * 1e6;
             else if (key == "correction_hz") settings.capture.correctionHz = v;
             else if (key == "filter_mhz") { if (v < 0 || v > 56) throw std::runtime_error("Invalid filter_mhz"); settings.capture.filterHz = v * 1e6; }
+            else if (key == "pluto_cs8") settings.capture.cs8 = integer(0,1) != 0;
             else if (key == "auto_gain") settings.automaticGain = integer(0,1) != 0;
             else if (key == "gain_db") { if (v < 0 || v > 100) throw std::runtime_error("Invalid gain_db"); settings.gain = v; }
             else if (key == "http_port") settings.port = integer(1024,65000);
@@ -141,7 +142,7 @@ void save(const fs::path& path, const Settings& settings) {
     out << "# SDR-Tiouner settings. Frequencies are satellite MHz.\n"
         << "max_channels=" << settings.capture.maxChannels << "\nsample_rate=" << settings.capture.sampleRate
         << "\ncenter_if_mhz=" << settings.capture.centerIfHz / 1e6 << "\nlnb_mhz=" << settings.capture.lnbHz / 1e6
-        << "\ncorrection_hz=" << settings.legacyCorrection << "\nfilter_mhz=" << settings.capture.filterHz / 1e6 << "\ngain_db=" << settings.gain
+        << "\ncorrection_hz=" << settings.legacyCorrection << "\nfilter_mhz=" << settings.capture.filterHz / 1e6 << "\npluto_cs8=" << (settings.capture.cs8 ? 1 : 0) << "\ngain_db=" << settings.gain
         << "\nauto_gain=" << (settings.automaticGain ? 1 : 0) << "\nhttp_port=" << settings.port << "\nvideo_port_base=" << settings.videoBase
         << "\nrtsp_port_base=" << settings.rtspBase << "\nice_port_base=" << settings.iceBase
         << "\ncheck_updates=" << (settings.checkUpdates ? 1 : 0) << "\nudp_output=" << (settings.udpOutput ? 1 : 0) << "\nudp_host=" << settings.udpHost << "\nudp_port_base=" << settings.udpBase << '\n';

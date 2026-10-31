@@ -12,6 +12,7 @@ namespace dect2 {
 struct MultiConfig {
     size_t maxChannels = 4;
     double sampleRate = 10e6, centerIfHz = 745e6, lnbHz = 9750e6, correctionHz = 0;
+    bool cs8 = false;      // a Tezuka PlutoSDR sends 8-bit samples (half the data on the cable: a higher rate over a slower link); ini pluto_cs8
     double filterHz = 0;   // the radio's analog filter width (0 = 8 MHz); only radios that have one act on it (Pluto, Lime, HackRF)
 };
 struct ChannelConfig {
