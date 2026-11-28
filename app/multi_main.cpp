@@ -316,7 +316,7 @@ int main(int argc, char** argv) {
         }
         std::signal(SIGINT, interrupted); std::signal(SIGTERM, interrupted);
         const std::string url = "http://127.0.0.1:" + std::to_string(settings.port) + "/";
-        std::cout << "SDR-Tiouner: " << url << "\nOne wideband radio; cap " << settings.capture.maxChannels << " channels.\nOpen the page in your browser; use Close on the page or press Ctrl+C here to exit.\n" << std::flush;
+        std::cout << "SDR-Tiouner: " << url << "\nOne wideband radio; cap " << settings.capture.maxChannels << " channels.\nOpen the page in your browser; use Quit on the page or press Ctrl+C here to exit. Closing the page also quits, after 15 seconds.\n" << std::flush;
         if (open) openUrl(url);
         std::map<unsigned, std::unique_ptr<Publisher>> publishers;
         UdpTsOutputs udpOutputs;   // declared after the receiver: its senders end first
@@ -334,6 +334,8 @@ int main(int argc, char** argv) {
         unsigned loadSeq = 0;
         bool smartStartDone = false;   // the first Start receiving after launch places the channels on the stations found (see below)
         while (!quit) {
+            // The page was closed and none came back (a reload or a change of page takes a second or so): quit, also while recording
+            if (web.pagesClosed(std::chrono::seconds(15))) { std::cout << "The page was closed: SDR-Tiouner is quitting." << std::endl; break; }
             MultiCommand command;
             if (web.takeCommand(command)) {
                 try {

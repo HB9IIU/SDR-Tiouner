@@ -26,7 +26,8 @@ To try it without a radio:
 sdr-tiouner --demo
 ```
 
-To stop it, use the Quit button on the page or press Ctrl+C in the terminal window.
+To stop it, use the Quit button on the page or press Ctrl+C in the terminal window. Closing the page also stops it: SDR-Tiouner quits
+15 seconds after the last page is closed, even if a recording is running. Minimising the browser window does not stop it.
 
 ## Your files
 

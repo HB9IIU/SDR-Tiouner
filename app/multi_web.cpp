@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <random>
 #include <sstream>
 #include <thread>
@@ -87,6 +88,23 @@ struct MultiWeb::Impl {
     std::string token;
     std::string playbackOwner, playbackPage;
     std::chrono::steady_clock::time_point playbackUntil{};
+    // The pages now open (their id and when they were last heard from), the ones that said goodbye, and since when none is left
+    std::map<std::string, std::chrono::steady_clock::time_point> openPages;
+    std::set<std::string> closedPages;
+    std::chrono::steady_clock::time_point lastPageClosed{};
+    // Called with the mutex held. The countdown starts only on a goodbye: a minimised page may be heard from just once a minute.
+    void notePage(const std::string& client, const std::string& command, std::chrono::steady_clock::time_point now) {
+        if (command == "release") {
+            if (!openPages.erase(client)) return;
+            closedPages.insert(client);
+            // a page that vanished without a goodbye (a crashed browser, a sleeping phone) does not count for ever
+            for (auto i = openPages.begin(); i != openPages.end();) i = now - i->second > std::chrono::seconds(150) ? openPages.erase(i) : std::next(i);
+            if (openPages.empty()) lastPageClosed = now;
+        } else if (command == "claim" || (command == "heartbeat" && !closedPages.count(client))) {   // (not a heartbeat still on its way when the page closed)
+            closedPages.erase(client);
+            openPages[client] = now; lastPageClosed = {};
+        }
+    }
     sock_t listener = kBadSock;
     std::atomic<bool> running{false};
     std::thread acceptor;
@@ -223,6 +241,7 @@ struct MultiWeb::Impl {
                 std::lock_guard<std::mutex> lock(mutex);
                 const auto now=std::chrono::steady_clock::now();
                 if(now>=playbackUntil){playbackOwner.clear();playbackPage.clear();}
+                notePage(client,path.substr(std::string("/api/playback/").size()),now);
                 if(path=="/api/playback/claim") {playbackOwner=client;playbackPage=page;playbackUntil=now+std::chrono::seconds(5);}
                 else if(path=="/api/playback/heartbeat") {if(playbackOwner==client)playbackUntil=now+std::chrono::seconds(5);}
                 else if(path=="/api/playback/release") {if(playbackOwner==client){playbackOwner.clear();playbackPage.clear();}}
@@ -343,6 +362,10 @@ struct MultiWeb::Impl {
 };
 MultiWeb::MultiWeb(MultiReceiver& receiver) : p_(std::make_unique<Impl>(receiver)) {}
 MultiWeb::~MultiWeb() { stop(); }
+bool MultiWeb::pagesClosed(std::chrono::seconds wait) const {
+    std::lock_guard<std::mutex> lock(p_->mutex);
+    return p_->lastPageClosed != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() - p_->lastPageClosed >= wait;
+}
 bool MultiWeb::start(int port, int videoBase, std::string& error) {
     stop(); netInit(); p_->port = port; p_->videoBase = videoBase;
     std::random_device random; p_->token.clear();

@@ -1,5 +1,6 @@
 #pragma once
 #include "dect2/multi_receiver.h"
+#include <chrono>
 #include <memory>
 #include <string>
 
@@ -24,6 +25,8 @@ public:
     bool start(int port, int videoBase, std::string& error);
     void stop();
     bool takeCommand(MultiCommand& command);
+    // True when the last open page was closed at least this long ago and none has been opened since. False if no page was ever open.
+    bool pagesClosed(std::chrono::seconds wait) const;
     void setRadios(const std::vector<dect2::DeviceInfo>& radios, int selected, double gain = 30);
     void setMessage(const std::string& message);
     // A notice the page shows as a popup (a toast) once: something the user should know and that the status line is too small for
