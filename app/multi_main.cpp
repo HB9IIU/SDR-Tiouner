@@ -1,6 +1,7 @@
 #include "version.h"
 #include "multi_web.h"
 #include "auto_monitor.h"
+#include "band_follow.h"
 #include "multi_udp.h"
 #include "multi_record.h"
 #ifdef _WIN32
@@ -141,6 +142,7 @@ Settings load(const fs::path& path) {
     settings.capture.centerIfHz = 10495.0e6 - settings.capture.lnbHz;
     // a settings file of the two-channel version: the slots up to the four of this version are added (stopped, at free places of the band)
     if (settings.capture.maxChannels == 2) settings.capture.maxChannels = 4;
+    else if (settings.capture.maxChannels == 8) settings.capture.maxChannels = 10;   // 8 was the default up to 0.2.0
     for (const double spare : {10493.0, 10498.0, 10494.5, 10497.0})
         if (settings.channels.size() < std::min<size_t>(settings.capture.maxChannels, 4)) settings.channels.push_back({spare, 333000, 0, false});
     if (settings.channels.size() > settings.capture.maxChannels) throw std::runtime_error("Configured channel count exceeds max_channels");
@@ -200,20 +202,9 @@ struct Publisher {
     std::chrono::steady_clock::time_point retryAt{};
 };
 }
-// A very narrow radio (an RTL-SDR at 2.4 Msps) runs one channel. The radio's own DC spike sits at the exact centre of its window, so the window
-// is put beside the channel (offset tuning, as OnAir does), not on it: the channel is `offset` above the window's centre. The offset is
-// the channel's half width plus a margin, at least 250 kHz, and at most what still keeps the whole channel inside the window.
-double narrowWindowIfHz(double satMhz, double symbolRateHz, double rateHz, double lnbHz, double correctionHz, double* offsetHz = nullptr) {
-    const double half = symbolRateHz * 1.35 / 2, room = rateHz * 0.49 - half;
-    double off = std::max(250e3, half + 40e3);
-    if (off > room) off = std::max(0.0, room);
-    if (offsetHz) *offsetHz = off;
-    return satMhz * 1e6 - off - lnbHz + correctionHz;
-}
-
 // Why a radio runs below the full band, in words the user can act on (the link was measured, or the radio is simply narrow)
 // A notice is "title\ntext": the page shows the first line as the title.
-static const char* kPositionHint = "Choose which part you see with the RX window slider on the Local Spectrum panel.";
+static const char* kPositionHint = "Drag the shaded area on the BATC spectrum to choose which part you see.";
 std::string slowBandNotice(const DeviceInfo& d, double rateHz) {
     char b[400];
     const double mhz = rateHz / 1e6 * 0.98;
@@ -353,7 +344,7 @@ int main(int argc, char** argv) {
         LoadMeter loadMeter;
         auto nextLoad = std::chrono::steady_clock::now();
         unsigned loadSeq = 0;
-        bool smartStartDone = false;   // the first Start receiving after launch places the channels on the stations found (see below)
+        BandFollower follower;   // the receiver page's channels: the beacon and every transmission on the air
         while (!quit) {
             // The page was closed and none came back (a reload or a change of page takes a second or so): quit, also while recording
             if (web.pagesClosed(std::chrono::seconds(15))) { std::cout << "The page was closed: SDR-Tiouner is quitting." << std::endl; break; }
@@ -381,7 +372,6 @@ int main(int argc, char** argv) {
                     else {
                         selected = command.device; settings.gain = command.gain;
                         bool started = false;
-                        unsigned narrowOnly = 0;   // a very narrow radio: the one channel that runs
                         if (selected >= 0 && selected < (int)radios.size()) {
                             TuneSettings tune; tune.gainDb = command.gain; tune.biasTee = false;
                             // Automatic gain starts in the middle of this radio's own range (Airspy 0-21, PlutoSDR 0-73, SDRplay/HackRF 0-100) and
@@ -416,95 +406,31 @@ int main(int argc, char** argv) {
                         web.setRadios(radios, selected, settings.gain);
                         if (started) {
                             settings.lastRadio = radioLabel(radios[selected]);
-                            // A radio that runs slower than the full band (a PlutoSDR over USB or Ethernet, at what its link carries): the capture is
-                            // narrower, so the position is chosen for the most channels that fit (left, centre or right of the band).
+                            // The window is at the saved position (else the middle of the band), set above. A radio narrower than the band says so.
                             const double actualRate = receiver.sampleRate();
-                            const auto slots = receiver.channels();
                             const bool rtlRadio = radios[selected].board == "rtlsdr";
-                            if (rtlRadio && !slots.empty()) {
-                                const auto saved = settings.rxPositions.find(radioKey(radios[selected]));
-                                const double centre = saved != settings.rxPositions.end() ? saved->second : 10495.0;
-                                const double ifHz = centre * 1e6 - settings.capture.lnbHz + receiver.config().correctionHz;
-                                if (receiver.setCenterIf(ifHz)) settings.capture.centerIfHz = ifHz;
-                                const auto stations = pickStartStations(web.batcFrame(), std::min<size_t>(2, slots.size()), centre, actualRate);
-                                for (size_t i = 0; i < slots.size() && i < 2; ++i) {
-                                    ChannelConfig cfg{centre + (i == 0 ? -.3 : .3),333000,0,true};
-                                    if (i < stations.size()) { cfg.satelliteMhz = stations[i].mhz; cfg.symbolRate = stations[i].rate; }
-                                    std::string ignored; receiver.configure(slots[i].id,cfg,ignored);
-                                }
-                                web.setNotice("RTL-SDR: narrow window\nYou see about 2.5 MHz of the band at a time.\nMove it with the RX window slider.\nDrag a channel marker to tune.\nTwo channels work only if both stations fit in the window.");
-                            } else if (actualRate > 0 && actualRate < 3e6 && !slots.empty()) {
-                                // A very narrow radio (an RTL-SDR, 2.4 Msps): one channel. The window is put on channel 1, the others stay stopped
-                                // (a card's Start brings one back if it falls inside the window).
-                                double off = 0;
-                                const double ifHz = narrowWindowIfHz(slots.front().config.satelliteMhz, slots.front().config.symbolRate, actualRate,
-                                                                     settings.capture.lnbHz, receiver.config().correctionHz, &off);
-                                if (receiver.setCenterIf(ifHz)) settings.capture.centerIfHz = ifHz;
-                                narrowOnly = slots.front().id;
-                                const bool rtl = radios[selected].board == "rtlsdr";
-                                char text[800];
-                                std::snprintf(text, sizeof text,
-                                    "%s: one channel\n%s %.1f MHz of the band at once, so SDR-Tiouner runs one channel: CH %u at %.3f MHz.\n"
-                                    "Another channel can be started from its card if it falls inside the window now shown.\n"
-                                    "For more channels, use a wider radio (HackRF, Airspy, SDRplay, Lime on USB 3).%s",
-                                    rtl ? "RTL-SDR" : "Narrow connection",
-                                    rtl ? "An RTL-SDR sees only" : "This connection delivers only", actualRate / 1e6 * 0.98,
-                                    slots.front().id, slots.front().config.satelliteMhz,
-                                    slots.front().config.symbolRate > 1.0e6 ? "\nThis channel is wider than about 1 MS/s, which is too much for this radio. Please choose a narrower one." : "");
-                                web.setNotice(text);
-                            } else if (actualRate > 0 && actualRate < 9.5e6) {
-                                web.setNotice(slowBandNotice(radios[selected], actualRate));
-                                const auto targets = receiver.alignTargetsMhz();
-                                const double correction = receiver.config().correctionHz, lnb = settings.capture.lnbHz;
-                                int bestCount = -1; double bestSat = targets[1];
-                                for (const double sat : {targets[1], targets[0], targets[2]}) {   // (the centre first: it wins a tie)
-                                    int count = 0;
-                                    for (const auto& slot : receiver.channels())
-                                        if (std::abs(slot.config.satelliteMhz - sat) * 1e6 + slot.config.symbolRate * 1.35 / 2 <= actualRate * .49) ++count;
-                                    if (count > bestCount) { bestCount = count; bestSat = sat; }
-                                }
-                                const double ifHz = bestSat * 1e6 - lnb + correction;
-                                if (receiver.setCenterIf(ifHz)) settings.capture.centerIfHz = ifHz;
-                            }
-                            // A saved preference takes precedence over automatic window placement, except for a one-channel radio.
-                            const auto savedPosition = settings.rxPositions.find(radioKey(radios[selected]));
-                            if (!narrowOnly && savedPosition != settings.rxPositions.end()) {
-                                const double ifHz = savedPosition->second * 1e6 - settings.capture.lnbHz + receiver.config().correctionHz;
-                                if (receiver.setCenterIf(ifHz)) settings.capture.centerIfHz = ifHz;
-                            }
-                            // First start after launch: channel 1 on the beacon, the strongest stations above it (up to three) on channels 2-4 in
-                            // order of frequency; a channel without a station keeps its start-list frequency. Not for a one-channel radio, not for
-                            // the demo, and not when the Auto Monitor starts the radio (it takes over the channels itself).
-                            if (!smartStartDone && !autoAfterStart && !demo && !narrowOnly && !rtlRadio) {
-                                smartStartDone = true;
-                                const auto slots = receiver.channels();
-                                std::string ignored;
-                                if (!slots.empty()) {
-                                    ChannelConfig beacon = slots[0].config; beacon.satelliteMhz = kBeaconMhz; beacon.symbolRate = kBeaconRate; beacon.standard = 0;
-                                    receiver.configure(slots[0].id, beacon, ignored);
-                                }
-                                const auto& rc = receiver.config();
-                                const double centreMhz = (rc.centerIfHz + rc.lnbHz - rc.correctionHz) / 1e6;
-                                const auto stations = pickStartStations(web.batcFrame(), slots.size() > 1 ? std::min<size_t>(3, slots.size() - 1) : 0, centreMhz, receiver.sampleRate());
-                                for (size_t i = 0; i < stations.size(); ++i) {
-                                    ChannelConfig cfg = slots[1 + i].config; cfg.satelliteMhz = stations[i].mhz; cfg.symbolRate = stations[i].rate; cfg.standard = 0;
-                                    receiver.configure(slots[1 + i].id, cfg, ignored);
-                                }
-                            }
-                            // every channel slot starts with the capture, on the frequency and symbol rate it has
-                            size_t slotIndex = 0;
+                            if (rtlRadio) {
+                                if (!settings.rxPositions.count(radioKey(radios[selected])))   // a saved RX window: the user knows this already
+                                    web.setNotice("RTL-SDR: narrow window\nYou see about 2.3 MHz of the band at a time.\nDrag the shaded area to move it.\nStations inside it are shown; the others wait until you move there.");
+                            } else if (actualRate > 0 && actualRate < 9.5e6) web.setNotice(slowBandNotice(radios[selected], actualRate));
+                            // Channel 1 on the beacon; the others are added as transmissions are found (BandFollower, in the loop below)
+                            bool first = true;
                             for (const auto& slot : receiver.channels()) {
-                                ChannelConfig cfg = slot.config; cfg.enabled = rtlRadio ? slotIndex++ < 2 : (!narrowOnly || slot.id == narrowOnly); std::string ignored;
-                                receiver.configure(slot.id, cfg, ignored);
+                                ChannelConfig cfg = slot.config; std::string ignored;
+                                if (first) { cfg.satelliteMhz = kBeaconMhz; cfg.symbolRate = kBeaconRate; cfg.standard = 0; }
+                                cfg.enabled = first || (demo && slot.id <= settings.channels.size());
+                                receiver.configure(slot.id, cfg, ignored, true);
+                                first = false;
                             }
+                            follower.reset();
                             persist();
                             {
                                 char text[220];
-                                if (receiver.sampleRate() < 3e6) std::snprintf(text, sizeof text, "Capture running at %.1f Msps: %.1f to %.1f MHz. Move the RX window with the slider; channel tuning can reposition it.",
+                                if (receiver.sampleRate() < 3e6) std::snprintf(text, sizeof text, "Capture running at %.1f Msps: %.1f to %.1f MHz. Drag the shaded area to move the window.",
+                                    receiver.sampleRate() / 1e6, receiver.config().centerIfHz / 1e6 + settings.capture.lnbHz / 1e6 - receiver.sampleRate() * receiver.config().usableHalf / 1e6, receiver.config().centerIfHz / 1e6 + settings.capture.lnbHz / 1e6 + receiver.sampleRate() * receiver.config().usableHalf / 1e6);
+                                else if (receiver.sampleRate() < 9.5e6) std::snprintf(text, sizeof text, "Capture running at %.1f Msps (the most this radio can do here): %.1f to %.1f MHz. Channels outside it wait; drag the shaded area to move the window.",
                                     receiver.sampleRate() / 1e6, receiver.config().centerIfHz / 1e6 + settings.capture.lnbHz / 1e6 - receiver.sampleRate() / 2e6, receiver.config().centerIfHz / 1e6 + settings.capture.lnbHz / 1e6 + receiver.sampleRate() / 2e6);
-                                else if (receiver.sampleRate() < 9.5e6) std::snprintf(text, sizeof text, "Capture running at %.1f Msps (the most this radio can do here): %.1f to %.1f MHz. Channels outside it cannot lock; use the position buttons.",
-                                    receiver.sampleRate() / 1e6, receiver.config().centerIfHz / 1e6 + settings.capture.lnbHz / 1e6 - receiver.sampleRate() / 2e6, receiver.config().centerIfHz / 1e6 + settings.capture.lnbHz / 1e6 + receiver.sampleRate() / 2e6);
-                                else std::snprintf(text, sizeof text, "Capture running: all channels started.");
+                                else std::snprintf(text, sizeof text, "Capture running: looking for transmissions.");
                                 web.setMessage(text);
                             }
                         }
@@ -578,7 +504,7 @@ int main(int argc, char** argv) {
                         const double rate = receiver.sampleRate(), lnb = capture.lnbHz, correction = capture.correctionHz;
                         const double beaconIf = kBeaconMhz * 1e6 - lnb + correction;
                         calibration.windowMhz = 0;
-                        if (rate < 3e6 || std::fabs(beaconIf - capture.centerIfHz) + kBeaconRate * 1.35 / 2 > rate * .49) {
+                        if (rate < 3e6 || std::fabs(beaconIf - capture.centerIfHz) + kBeaconRate * 1.35 / 2 > rate * receiver.config().usableHalf) {
                             calibration.windowMhz = (capture.centerIfHz + lnb - correction) / 1e6;
                             receiver.setCenterIf(rate < 3e6 ? beaconIf : receiver.alignTargetsMhz()[0] * 1e6 - lnb + correction);
                         }
@@ -613,27 +539,8 @@ int main(int argc, char** argv) {
                     else { persist(); web.setMessage("Channel created"); }
                 } else if (command.action == MultiCommand::ChannelSet) {
                     if (command.channel.enabled && !receiver.running()) error = "Start shared receiving first";
-                    else if ([&] {
-                        // a narrow radio (an RTL-SDR): the window follows the channel that is started, so it can be tuned anywhere in the band;
-                        // a running channel that no longer fits the moved window is stopped
-                        const auto now = receiver.channels();
-                        if (receiver.running() && receiver.sampleRate() > 0 && receiver.sampleRate() < 3e6 && command.channel.enabled) {
-                            // Cursor tuning centres a narrow capture symmetrically on the chosen carrier.
-                            // The RX window slider can subsequently offset it without moving the channel.
-                            const double ifHz = command.channel.satelliteMhz * 1e6 - settings.capture.lnbHz + receiver.config().correctionHz;
-                            if (receiver.setCenterIf(ifHz)) {
-                                settings.capture.centerIfHz = ifHz;
-                                const double centreMhz = (ifHz - receiver.config().correctionHz + settings.capture.lnbHz) / 1e6;
-                                for (const auto& other : now) {
-                                    if (radios[selected].board == "rtlsdr" || other.id == command.id || !other.config.enabled) continue;
-                                    if (std::abs(other.config.satelliteMhz - centreMhz) * 1e6 + other.config.symbolRate * 1.35 / 2 > receiver.sampleRate() * .49) {
-                                        ChannelConfig off = other.config; off.enabled = false; std::string ignored;
-                                        receiver.configure(other.id, off, ignored);
-                                    }
-                                }
-                            }
-                        }
-                        return receiver.configure(command.id,command.channel,error); }()) { persist(); web.setMessage("Channel " + std::to_string(command.id) + (command.channel.enabled ? " tuning" : " stopped")); }
+                    // tuning never moves the RX window: a channel put outside it is accepted and waits for the window
+                    else if (receiver.configure(command.id,command.channel,error,true)) { persist(); web.setMessage(command.channel.enabled ? "Channel tuning" : "Channel stopped"); }
                 }
                 if (autoAfterStart && error.empty() && receiver.running()) autoMonitor.start(receiver);
                 if (!error.empty()) { web.setMessage(error); std::cerr << error << '\n'; }
@@ -644,6 +551,9 @@ int main(int argc, char** argv) {
                 }
             }
             autoMonitor.tick(receiver,demo ? demoBatcFrame() : web.batcFrame(),std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            // not while the Auto Monitor owns the channels, nor while the offset measurement borrows one; the demo keeps its two
+            if (!demo && !autoMonitor.enabled && !calibration.phase)
+                follower.tick(receiver, web.batcFrame(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
             web.setAutoMonitor(autoMonitor.json());
             for (const auto& channel : receiver.channels()) {
                 auto& publisher = publishers[channel.id];
@@ -704,7 +614,7 @@ int main(int argc, char** argv) {
                     } else { calibration.failure = why; web.setMessage(why); }
                     if (calibration.windowMhz > 0 && receiver.running())   // the RX window goes back, with the new correction
                         receiver.setCenterIf(calibration.windowMhz * 1e6 - receiver.config().lnbHz + receiver.config().correctionHz);
-                    receiver.configure(calibration.id, calibration.saved, ignored);   // the channel gets its own settings back
+                    receiver.configure(calibration.id, calibration.saved, ignored, true);   // the channel gets its own settings back
                     calibration.phase = 0;
                 }
             }

@@ -9,7 +9,7 @@ How it works:
 3. A candidate must remain visible over three checks. Its frequency and symbol rate are estimated from the spectrum, and a new decoder and a new card are created for it (standard selection is automatic).
 4. A card whose signal disappears stays on screen marked **LOST** for 5 seconds, then it goes and its decoder is released. That carrier is tried again after a pause of 10 seconds, and it gets a new card if the signal is back.
 
-There is no fixed number of cards: a decoder is created for every station found, up to `max_channels` in `multi-receiver.ini` (default 8, maximum 16). Each decoder costs CPU/GPU and a video encoder. The scanner runs in the backend, so it continues when the page is closed.
+There is no fixed number of cards: a decoder is created for every station found, up to `max_channels` in `multi-receiver.ini` (default 10, maximum 16). Each decoder costs CPU/GPU and a video encoder. The scanner runs in the backend, so it continues when the page is closed.
 
 The capture window stays fixed: only carriers that fit completely inside it are assigned. Spectrum estimates can be wrong for weak, crowded or unusual carriers.
 

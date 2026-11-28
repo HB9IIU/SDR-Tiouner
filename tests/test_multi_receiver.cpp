@@ -34,6 +34,7 @@ int main() {
     CHECK(!receiver.configure(a,invalid,error));
     invalid = first; invalid.satelliteMhz = 10490.5; invalid.symbolRate = 4000000;
     CHECK(!receiver.configure(a,invalid,error)); // occupied channel crosses the capture edge
+    CHECK(receiver.configure(a,invalid,error,true)); // unless the caller lets it wait outside the window
     invalid.enabled = false;
     CHECK(receiver.configure(a,invalid,error)); // an out-of-window slot must still be stoppable (RTL two-channel limit)
     CHECK(!receiver.channels()[0].config.enabled);

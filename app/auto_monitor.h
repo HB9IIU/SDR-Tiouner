@@ -80,23 +80,21 @@ inline std::vector<AutoCandidate> detectAutoCarriers(const std::vector<uint16_t>
     std::sort(result.begin(),result.end(),[](auto a,auto b){return a.strength>b.strength;});
     return result;
 }
-// The rules for a station worth decoding, shared by the Auto Monitor and by the start of the receiver page: from 10492 MHz (above the
+// The rules for a station worth decoding, shared by the Auto Monitor and by the receiver page: from 10492 MHz (above the
 // beacon), the centre inside the BATC frame (its last bins are a roll-off), a plateau of at least 60% of the beacon's.
 inline constexpr double kBeaconMhz = 10491.5, kBeaconRate = 1500000, kScanFromMhz = 10492.0, kScanToMhz = 10499.4, kMinBeaconRatio = .6;
 
-// The start of the receiver page: the strongest stations above the beacon in one BATC frame (at most `count`), in order of frequency,
-// and only those that fit in the radio's window (centre `centreMhz`, `sampleRate`). Nothing without the beacon in the frame as the reference.
-inline std::vector<AutoCandidate> pickStartStations(const std::vector<uint16_t>& fft, size_t count, double centreMhz, double sampleRate) {
+// The transmissions in one BATC frame for the receiver page: the beacon and the stations above it, in order of frequency. Empty without
+// the beacon in the frame, which is the reference.
+inline std::vector<AutoCandidate> stationsOnAir(const std::vector<uint16_t>& fft) {
     const auto found = detectAutoCarriers(fft);
     double beacon = 0;
     for (const auto& c : found) if (std::abs(c.mhz - kBeaconMhz) < .01 && c.rate == kBeaconRate) beacon = c.strength;
     std::vector<AutoCandidate> stations;
     if (beacon <= 0) return stations;
+    stations.push_back({kBeaconMhz, kBeaconRate, beacon});
     for (const auto& c : found)
-        if (c.mhz >= kScanFromMhz && c.mhz <= kScanToMhz && c.strength >= kMinBeaconRatio * beacon &&
-            std::abs(c.mhz - centreMhz) * 1e6 + c.rate * 1.35 / 2 <= sampleRate * .49) stations.push_back(c);
-    std::sort(stations.begin(), stations.end(), [](const AutoCandidate& a, const AutoCandidate& b) { return a.strength > b.strength; });
-    if (stations.size() > count) stations.resize(count);
+        if (c.mhz >= kScanFromMhz && c.mhz <= kScanToMhz && c.strength >= kMinBeaconRatio * beacon) stations.push_back(c);
     std::sort(stations.begin(), stations.end(), [](const AutoCandidate& a, const AutoCandidate& b) { return a.mhz < b.mhz; });
     return stations;
 }
@@ -209,7 +207,7 @@ public:
         for(auto c:candidates) {
             bool stable=false;for(auto v:seen)if(near(c.mhz,v.first,.025)&&v.second>=3)stable=true;
             if(!stable)continue;
-            if(std::abs(c.mhz-centre)*1e6+c.rate*1.35/2>receiver.sampleRate()*.49)continue;
+            if(std::abs(c.mhz-centre)*1e6+c.rate*1.35/2>receiver.sampleRate()*receiver.config().usableHalf)continue;
             bool occupied=false;
             for(const auto& card:cards)
                 if(near(c.mhz,card.carrier.mhz,std::max(.04,(c.rate+card.carrier.rate)*.35/1e6)))occupied=true;

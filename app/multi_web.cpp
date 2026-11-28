@@ -136,9 +136,9 @@ struct MultiWeb::Impl {
         // the width the PlutoSDR's analog filter really has (0 = not known for this radio): what was asked, at most 95% of the sample rate (as the radio driver sets it)
         const double filterMhz = plutoRadio && receiver.sampleRate() > 0 ? std::min(config.filterHz > 0 ? config.filterHz : 8e6, receiver.sampleRate() * 0.95) / 1e6 : 0;
         out << "{\"version\":\"" << SDR_TIOUNER_VERSION << "\",\"beta\":" << (SDR_TIOUNER_BETA ? "true" : "false") << ",\"running\":" << (receiver.running() ? "true" : "false")
-            << ",\"sampleRate\":" << receiver.sampleRate() << ",\"filterMhz\":" << filterMhz << ",\"centerMhz\":" << (config.centerIfHz + config.lnbHz - config.correctionHz) / 1e6 << ",\"alignTargets\":[" << receiver.alignTargetsMhz()[0] << ","
+            << ",\"sampleRate\":" << receiver.sampleRate() << ",\"usableMhz\":" << receiver.sampleRate() * config.usableHalf * 2 / 1e6 << ",\"filterMhz\":" << filterMhz << ",\"centerMhz\":" << (config.centerIfHz + config.lnbHz - config.correctionHz) / 1e6 << ",\"alignTargets\":[" << receiver.alignTargetsMhz()[0] << ","
               << receiver.alignTargetsMhz()[1] << "," << receiver.alignTargetsMhz()[2] << "]"
-            << ",\"rtlRadio\":" << (rtlRadio ? "true" : "false") << ",\"maxChannels\":" << (rtlRadio ? std::min<unsigned>(2,config.maxChannels) : config.maxChannels) << ",\"sourceDrops\":" << receiver.sourceDrops()
+            << ",\"rtlRadio\":" << (rtlRadio ? "true" : "false") << ",\"maxChannels\":" << config.maxChannels << ",\"sourceDrops\":" << receiver.sourceDrops()
             << ",\"sourceError\":\"" << escape(receiver.sourceError()) << "\",\"channels\":[";
         auto channels = receiver.channels();
         std::map<unsigned, std::string> publisherCopy, udpCopy;
@@ -157,7 +157,7 @@ struct MultiWeb::Impl {
                 << ",\"cfoHz\":" << jsonNumber(tel.cfoHz) << ",\"snr\":" << jsonNumber(tel.snrDb) << ",\"mer\":" << jsonNumber(tel.merDb) << ",\"level\":" << jsonNumber(ch.levelDbfs)
                 << ",\"actualSymbolRate\":" << jsonNumber(tel.symbolRate / 1000) << ",\"modulation\":\"" << escape(tel.modulationName)
                 << "\",\"fec\":\"" << escape(tel.codeRate) << "\",\"standard\":" << tel.standard
-                << ",\"service\":\"" << escape(name) << "\",\"provider\":\"" << escape(provider) << "\",\"bitrate\":" << jsonNumber(tel.netBitrate)
+                << ",\"service\":\"" << escape(name) << "\",\"provider\":\"" << escape(provider) << "\",\"codecs\":\"" << escape(stationCodecs(ch.transport)) << "\",\"bitrate\":" << jsonNumber(tel.netBitrate)
                 << ",\"packets\":" << tel.packets << ",\"droppedSamples\":" << ch.droppedSamples
                 << ",\"tsPackets\":" << ch.transport.totalPackets << ",\"tsCc\":" << ch.transport.ccErrors << ",\"tsTei\":" << ch.transport.teiPackets
                 << ",\"lostFrames\":" << (tel.standard == 1 ? tel.rsFailed : tel.bchBad) << ",\"crcErrors\":" << tel.crcErrors
@@ -304,7 +304,7 @@ struct MultiWeb::Impl {
                     if (enabled == 1)
                         for (const auto& other : receiver.channels())
                             if (other.id != command.id && other.config.enabled && std::fabs(other.config.satelliteMhz - frequency) < 0.05) {
-                                reply(409, "text/plain", "Channel " + std::to_string(other.id) + " is already on this station"); return;
+                                reply(409, "text/plain", "This station already has a channel"); return;
                             }
                 }
             } else if (path == "/api/udp") {

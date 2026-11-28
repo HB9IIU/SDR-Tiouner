@@ -8,7 +8,7 @@ It is built on top of [OnAir](https://github.com/adswill/OnAir). The receiver it
 
 ## What it does
 
-One radio captures the whole transponder (10 Msps, 10490.5 to 10499.5 MHz). Each channel gets its own decoder, up to 8 by default. You open a page in your browser and see the spectrum and a card for every channel with its SNR, MER, level, mode, service name, and the video with audio. The BATC wideband spectrum is shown at the top and you can click on it to tune.
+One radio captures the whole transponder (10 Msps, 10490.5 to 10499.5 MHz). Each channel gets its own decoder, up to 10 by default. You open a page in your browser and see the spectrum and a card for every channel with its SNR, MER, level, mode, service name, and the video with audio. The BATC wideband spectrum is shown at the top and you can click on it to tune.
 
 The **Auto Monitor** page (`/monitor`) works on its own: it starts the radio, shows the beacon first, then scans the band above it using the BATC spectrum and opens a new card for every station it finds. When a station goes away its card goes too.
 
@@ -28,7 +28,7 @@ The pages can also be opened from another PC on the same network, see [LAN_VIEWI
 | PlutoSDR | USB or network. The speed of the link decides how much of the band you get. |
 | FISHBall-PlutoSky (Z7020-AD9361) | Appears in the list as a PlutoSDR (native driver). Over Ethernet it runs at the full 10 Msps without dropping samples, so you get the whole band. Over its USB connection it ran at only about 5 Msps. |
 | LimeSDR Mini | Needs USB 3 for the whole band, and the Microsoft Visual C++ Redistributable (x64), which most PCs already have. |
-| RTL-SDR | Only about 2.4 Msps: up to two channels, if both fall inside the same narrow window. Not the 1.5 MS/s beacon. |
+| RTL-SDR | Only about 2.4 Msps: two channels start by themselves and more can be added, for stations inside the same narrow window. |
 
 If a radio can't deliver 10 Msps you get a narrower window of the band. The page shows which part, and which channels fit in it.
 

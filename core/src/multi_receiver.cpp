@@ -101,6 +101,10 @@ struct Channel {
           blocks.clear(); closeStreams(); }
         cv.notify_all();
     }
+    void setUsable(double half) {
+        std::lock_guard<std::mutex> lock(mutex);
+        capture.usableHalf = half; status.revision = ++revision;
+    }
     void setLnb(double hz) {
         std::lock_guard<std::mutex> lock(mutex);
         capture.lnbHz = hz; status.revision = ++revision;
@@ -133,11 +137,11 @@ struct Channel {
             std::vector<cf32> output;
             double outputRate = 0;
             for (;;) {
-                Block block; ChannelConfig config; uint64_t wanted; bool gap; double correction, centreIf, lnbHz;
+                Block block; ChannelConfig config; uint64_t wanted; bool gap; double correction, centreIf, lnbHz, usable;
                 { std::unique_lock<std::mutex> lock(mutex);
                   cv.wait_for(lock, std::chrono::milliseconds(100), [&] { return quit || revision != applied || !blocks.empty(); });
                   if (quit) break;
-                  config = status.config; wanted = revision; gap = discontinuity; discontinuity = false; correction = capture.correctionHz; centreIf = capture.centerIfHz; lnbHz = capture.lnbHz; attemptedRevision = wanted;
+                  config = status.config; wanted = revision; gap = discontinuity; discontinuity = false; correction = capture.correctionHz; centreIf = capture.centerIfHz; lnbHz = capture.lnbHz; usable = capture.usableHalf; attemptedRevision = wanted;
                   if (!blocks.empty()) { block = blocks.front(); blocks.pop_front(); } }
                 const double rate = inputRate.load();
                 if (wanted != applied || rate != appliedRate || gap) {
@@ -145,9 +149,9 @@ struct Channel {
                     receiver.configure(0); // drain/stop the old decoder before clearing TS
                     { std::lock_guard<std::mutex> lock(mutex); demux.reset(); status.transport = {}; status.telemetry = {}; }
                     const double offset = config.satelliteMhz * 1e6 - lnbHz + correction - centreIf;
-                    if (config.enabled && std::abs(offset) + config.symbolRate * 1.35 / 2 > rate * .49) {
+                    if (config.enabled && std::abs(offset) + config.symbolRate * 1.35 / 2 > rate * usable) {
                         // The radio's window moved (a slower radio): the mixer would wrap around and decode another station.
-                        const double centreMhz = (lnbHz + centreIf - correction) / 1e6, halfMhz = rate * .49 / 1e6; char text[96];
+                        const double centreMhz = (lnbHz + centreIf - correction) / 1e6, halfMhz = rate * usable / 1e6; char text[96];
                         std::snprintf(text, sizeof text, "Outside the radio window (%.1f to %.1f MHz)", centreMhz - halfMhz, centreMhz + halfMhz);
                         throw std::runtime_error(text);
                     }
@@ -214,12 +218,12 @@ struct MultiReceiver::Impl {
     WidebandGain gainController;
     uint64_t gainSequence = 0, overloadSeen = 0;
     explicit Impl(MultiConfig c) : config(c), rate(c.sampleRate) {}
-    bool valid(ChannelConfig channel, std::string& why) const {
+    bool valid(ChannelConfig channel, std::string& why, bool allowOutside = false) const {
         const double offset = channel.satelliteMhz * 1e6 - config.lnbHz + config.correctionHz - config.centerIfHz;
         if (!std::isfinite(channel.satelliteMhz) || channel.satelliteMhz < 10490.5 || channel.satelliteMhz > 10499.5 ||
             !std::isfinite(channel.symbolRate) || channel.symbolRate < 25000 || channel.symbolRate > 4000000 ||
             channel.standard < 0 || channel.standard > 2) { why = "Enter a QO-100 frequency and symbol rate from 25 to 4000 kS/s."; return false; }
-        if (channel.enabled && std::abs(offset) + channel.symbolRate * 1.35 / 2 > rate.load() * .49) {
+        if (!allowOutside && channel.enabled && std::abs(offset) + channel.symbolRate * 1.35 / 2 > rate.load() * config.usableHalf) {
             why = "The entire channel must fit inside the shared IQ capture."; return false;
         }
         return true;
@@ -241,9 +245,9 @@ unsigned MultiReceiver::create(ChannelConfig config) {
     const unsigned id = p_->nextId++;
     p_->pool.push_back(std::make_unique<Channel>(id, p_->config, p_->rate, config)); return id;
 }
-bool MultiReceiver::configure(unsigned id, ChannelConfig config, std::string& error) {
+bool MultiReceiver::configure(unsigned id, ChannelConfig config, std::string& error, bool allowOutside) {
     std::lock_guard<std::mutex> lock(p_->mutex);
-    if (!p_->valid(config, error)) return false;
+    if (!p_->valid(config, error, allowOutside)) return false;
     for (auto& channel : p_->pool) if (channel->id == id) { channel->set(config); return true; }
     error = "Unknown channel"; return false;
 }
@@ -283,6 +287,11 @@ void MultiReceiver::feed(const cf32* samples, size_t count) {
     for (auto& channel : p_->pool) channel->push(block);
 }
 bool MultiReceiver::start(const DeviceInfo& device, TuneSettings tune, std::string& error) {
+    {
+        std::lock_guard<std::mutex> lock(p_->mutex);
+        p_->config.usableHalf = device.board == "rtlsdr" ? 0.45 : 0.49;
+        for (auto& channel : p_->pool) channel->setUsable(p_->config.usableHalf);
+    }
     stop(); tune.centerHz = p_->config.centerIfHz; tune.sampleRate = p_->config.sampleRate;
     // A radio that cannot reach the full band (an RTL-SDR: 2.56 Msps at most, and above about 2.4 most dongles drop samples) is asked for what
     // it can do, instead of being refused: the capture is then narrower (see MultiReceiver::alignTargetsMhz)
@@ -422,7 +431,7 @@ const MultiConfig& MultiReceiver::config() const { return p_->config; }
 std::array<double,3> MultiReceiver::alignTargetsMhz() const {
     const double rate = p_->rate.load() > 0 ? p_->rate.load() : p_->config.sampleRate, half = rate / 2e6;
     if (rate >= 9.5e6) return {10490.5 + half, 10495.0, 10499.5 - half};
-    const double usable = rate * 0.49 / 1e6;            // what Channel::valid() accepts: |offset| + 0.675 * symbol rate <= 0.49 * rate
+    const double usable = rate * p_->config.usableHalf / 1e6;   // what valid() accepts: |offset| + 0.675 * symbol rate <= usable
     // left: room for a 1.5 MS/s channel at 10491.5. right: the window ends 0.5 MHz beyond the band's end, so that the rounded edge of the radio's
     // filter falls outside the top channels (and a 333 kS/s channel at 10499.4 still fits)
     const double left = 10491.5 + (usable - 1.5 * 1.35 / 2) - 0.02;

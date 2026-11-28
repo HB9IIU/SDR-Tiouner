@@ -1,4 +1,4 @@
-#include "../app/auto_monitor.h"
+#include "../app/band_follow.h"
 #include <cstdio>
 #define CHECK(c) do { if(!(c)){fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#c);return 1;} }while(0)
 static std::vector<uint16_t> frame() {
@@ -129,24 +129,29 @@ int main() {
     }
     limited.stop(narrow);narrow.stop();
 
-    // The start of the receiver page: the strongest stations above the beacon, at most the count asked for, in order of frequency,
-    // and only those that fit the radio's window. The beacon in the frame is the reference.
+    // The receiver page: the beacon and every station above it that is strong enough, in order of frequency, whatever the window covers.
     {
-        auto band=frame();                                   // the beacon and a station at 10496.5 MHz (strength 12000)
-        for(int i=3000;i<=3100;++i)band[i]=21000;            // ~10493.55 MHz, strength 11000
+        auto band=frame();                                   // the beacon and a station at 10496.5 MHz
+        for(int i=3000;i<=3100;++i)band[i]=21000;            // ~10493.55 MHz
         for(int i=4200;i<=4300;++i)band[i]=16000;            // ~10494.75 MHz, only 46% of the beacon: not worth decoding
-        for(int i=7050;i<=7250;++i)band[i]=21000;            // ~10497.65 MHz, strength 11000
-        for(int i=8000;i<=8150;++i)band[i]=20000;            // ~10498.58 MHz, strength 10000: the weakest of four, left out of three
-        const auto three=pickStartStations(band,3,10495.0,10e6);
-        CHECK(three.size()==3);
-        CHECK(std::abs(three[0].mhz-10493.55)<.05&&std::abs(three[1].mhz-10496.5)<.05&&std::abs(three[2].mhz-10497.65)<.05);   // by frequency
-        for(const auto& s:three)CHECK(std::abs(s.mhz-10498.58)>.1&&std::abs(s.mhz-10494.75)>.1);
-        CHECK(pickStartStations(band,2,10495.0,10e6).size()==2);
-        CHECK(pickStartStations(band,0,10495.0,10e6).empty());
-        CHECK(pickStartStations(band,3,10495.0,2e6).empty());            // a 2 Msps window holds none of them
+        const auto on=stationsOnAir(band);
+        CHECK(on.size()==3);
+        CHECK(on[0].mhz==10491.5&&std::abs(on[1].mhz-10493.55)<.05&&std::abs(on[2].mhz-10496.5)<.05);
         auto noBeacon=band;for(int i=850;i<=1150;++i)noBeacon[i]=10000;
-        CHECK(pickStartStations(noBeacon,3,10495.0,10e6).empty());        // without the beacon there is no reference
-        CHECK(pickStartStations({},3,10495.0,10e6).empty());
+        CHECK(stationsOnAir(noBeacon).empty());              // without the beacon there is no reference
+        CHECK(stationsOnAir({}).empty());
+
+        dect2::MultiConfig narrowWindow;narrowWindow.centerIfHz=746.5e6;narrowWindow.sampleRate=2.56e6;narrowWindow.maxChannels=3;
+        dect2::MultiReceiver rx2(narrowWindow);CHECK(rx2.create({10496.5,500000,0,false}));
+        std::string why;CHECK(rx2.startDemo(why));
+        BandFollower follower;
+        follower.tick(rx2,band,1);follower.tick(rx2,band,2);CHECK(enabledChannels(rx2)==0);   // seen twice: not believed yet
+        follower.tick(rx2,band,3);CHECK(enabledChannels(rx2)==3);                              // all three, two of them outside the window
+        auto gone=band;for(int i=3000;i<=3100;++i)gone[i]=10000;
+        follower.tick(rx2,gone,4);follower.tick(rx2,gone,17);CHECK(enabledChannels(rx2)==3);  // missing for less than 15 s
+        follower.tick(rx2,{},40);CHECK(enabledChannels(rx2)==3);                              // no BATC spectrum: nothing changes
+        follower.tick(rx2,gone,56);CHECK(enabledChannels(rx2)==2);                            // gone for 15 s: released
+        rx2.stop();
     }
-    puts("PASS: carrier detection, beacon card, scan above beacon, on-demand cards, lost cards, cooldown, stopping without retuning, start stations");
+    puts("PASS: carrier detection, beacon card, scan above beacon, on-demand cards, lost cards, cooldown, stopping without retuning, band following");
 }

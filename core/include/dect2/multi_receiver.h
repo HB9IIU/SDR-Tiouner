@@ -12,6 +12,9 @@ namespace dect2 {
 struct MultiConfig {
     size_t maxChannels = 4;
     double sampleRate = 10e6, centerIfHz = 745e6, lnbHz = 9750e6, correctionHz = 0;
+    // The usable half of the radio window, as a fraction of the sample rate: a channel must fit inside centre +- this. Set by start()
+    // for the radio: 0.45 for an RTL-SDR, whose filter weakens the edges, else 0.49.
+    double usableHalf = 0.49;
     bool cs8 = false;      // a Tezuka PlutoSDR sends 8-bit samples (half the data on the cable: a higher rate over a slower link); ini pluto_cs8
     double filterHz = 0;   // the radio's analog filter width (0 = 8 MHz); only radios that have one act on it (Pluto, Lime, HackRF)
 };
@@ -49,7 +52,8 @@ public:
     explicit MultiReceiver(MultiConfig config);
     ~MultiReceiver();
     unsigned create(ChannelConfig config);
-    bool configure(unsigned id, ChannelConfig config, std::string& error);
+    // allowOutside: a running channel may lie outside the radio window; it decodes nothing until the window covers it
+    bool configure(unsigned id, ChannelConfig config, std::string& error, bool allowOutside = false);
     std::vector<ChannelStatus> channels() const;
     std::shared_ptr<ChannelStream> subscribe(unsigned id);
     bool start(const DeviceInfo& device, TuneSettings tune, std::string& error);

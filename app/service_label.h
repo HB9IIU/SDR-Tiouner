@@ -21,6 +21,21 @@ inline const dect2::TsService* stationService(const dect2::TsSnapshot& transport
     return videos == 1 && names == 1 ? named : video;
 }
 
+// The picture and sound codecs of the station, e.g. "H.265 \xC2\xB7 AAC". Empty until the stream has announced them.
+inline std::string stationCodecs(const dect2::TsSnapshot& transport) {
+    const auto* station = stationService(transport);
+    auto first = [&](const char* kind) -> std::string {
+        if (station) for (const auto& stream : station->streams) if (stream.kind == kind) return stream.codec;
+        // the station's name can come from a service without streams (see above)
+        for (const auto& service : transport.services) for (const auto& stream : service.streams) if (stream.kind == kind) return stream.codec;
+        return {};
+    };
+    std::string video = first("video"), audio = first("audio");
+    if (video == "HEVC") video = "H.265";
+    if (video.empty() || audio.empty()) return video + audio;
+    return video + " \xC2\xB7 " + audio;
+}
+
 inline std::string recordingCallsign(const dect2::TsSnapshot& transport) {
     const auto* service = stationService(transport);
     if (!service) return {};
