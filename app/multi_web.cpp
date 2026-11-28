@@ -271,9 +271,6 @@ struct MultiWeb::Impl {
                 if (!std::isfinite(device) || device != std::floor(device) || device < 0) { reply(400, "text/plain", "Invalid radio"); return; }
                 { std::lock_guard<std::mutex> lock(mutex); if (device != selected) { reply(409, "text/plain", "Radio changed"); return; } }
                 command.action = MultiCommand::CalibrationPromptSeen; command.device = (int)device;
-            } else if (path == "/api/capture/save-position") {
-                if (!receiver.running()) { reply(409, "text/plain", "Start receiving before saving the RX window"); return; }
-                command.action = MultiCommand::SaveCapturePosition;
             } else if (path == "/api/capture/position") {
                 const double centre = number("centre");
                 const auto targets = receiver.alignTargetsMhz();

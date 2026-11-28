@@ -261,6 +261,9 @@ bool BrowserStream::start(const std::string& source, bool lan, const std::string
                                 output.insert(output.end(), {"-threads", "2"});
                             }
                             args.insert(args.end(), output.begin(), output.end());
+                            // Keep each picture's own timestamp. An H.266 stream joined between keyframes gives ffmpeg no frame rate:
+                            // it then assumes 90000 a second, fills the gaps with copies and the picture seems to stand still.
+                            if (!presented) args.insert(args.end(), {"-fps_mode", "vfr"});
                             if (presented) {
                                 const std::vector<std::string> colour = {"-color_primaries", "bt709", "-color_trc", "bt709",
                                     "-colorspace", "bt709", "-color_range", "tv"};

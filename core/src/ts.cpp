@@ -303,6 +303,7 @@ static const char* streamKind(int st, std::string& codec, bool& isVideo, bool& i
     case 0x11: codec = "HE-AAC"; isAudio = true; break;
     case 0x1B: codec = "H.264"; isVideo = true; break;
     case 0x24: codec = "HEVC"; isVideo = true; break;
+    case 0x33: codec = "H.266"; isVideo = true; break;
     case 0x81: codec = "AC-3"; isAudio = true; break;
     case 0x87: codec = "E-AC-3"; isAudio = true; break;
     // the Chinese AVS family (GB/T 17975.1, DTMB in China): AVS1-P2 and AVS+, AVS2, AVS3 (docs/CODECS.md)

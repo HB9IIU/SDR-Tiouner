@@ -32,6 +32,7 @@ inline std::string stationCodecs(const dect2::TsSnapshot& transport) {
     };
     std::string video = first("video"), audio = first("audio");
     if (video == "HEVC") video = "H.265";
+    if (audio == "MPEG-1 audio") audio = "MPEG audio";
     if (video.empty() || audio.empty()) return video + audio;
     return video + " \xC2\xB7 " + audio;
 }

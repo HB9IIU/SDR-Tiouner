@@ -358,7 +358,7 @@ int main(int argc, char** argv) {
                     command.action = MultiCommand::RadioStart; command.device = selected; command.gain = settings.gain; autoAfterStart = true;
                 }
                 if (autoMonitor.enabled && command.action != MultiCommand::AutoStart && command.action != MultiCommand::AutoStop &&
-                    command.action != MultiCommand::CalibrationPromptSeen && command.action != MultiCommand::SaveCapturePosition && command.action != MultiCommand::GainSet && command.action != MultiCommand::UdpSet && command.action != MultiCommand::RecordSet && command.action != MultiCommand::RecordOpen && command.action != MultiCommand::LnbSet) autoMonitor.stop(receiver);
+                    command.action != MultiCommand::CalibrationPromptSeen && command.action != MultiCommand::GainSet && command.action != MultiCommand::UdpSet && command.action != MultiCommand::RecordSet && command.action != MultiCommand::RecordOpen && command.action != MultiCommand::LnbSet) autoMonitor.stop(receiver);
                 if (command.action == MultiCommand::AutoStart) {
                     if (calibration.phase) error = "Wait for the offset measurement to finish";
                     else autoMonitor.start(receiver);
@@ -467,27 +467,20 @@ int main(int argc, char** argv) {
                         settings.calibrationPromptSeen[key] = true;
                         persist();
                     }
-                } else if (command.action == MultiCommand::SaveCapturePosition) {
-                    if (!receiver.running() || selected < 0 || selected >= (int)radios.size()) error = "Start receiving before saving the RX window";
-                    else {
-                        const auto& capture = receiver.config();
-                        const double centre = (capture.centerIfHz + capture.lnbHz - capture.correctionHz) / 1e6;
-                        auto positions = settings.rxPositions;
-                        settings.rxPositions[radioKey(radios[selected])] = centre;
-                        try { persist(); } catch (...) { settings.rxPositions = std::move(positions); throw; }
-                        char text[160]; std::snprintf(text, sizeof text, "RX window %.3f MHz saved for this radio", centre);
-                        web.setMessage(text);
-                    }
                 } else if (command.action == MultiCommand::AlignCapture || command.action == MultiCommand::PositionCapture) {
                     // left / centre / right of the band for the window the radio really runs (receiver.alignTargetsMhz); the correction moves the
                     // real window, so it is added to the IF that is set
                     const auto targets = receiver.alignTargetsMhz();
                     const double satMhz = command.action == MultiCommand::PositionCapture ? command.centreMhz : targets[command.align < 0 ? 1 : command.align > 2 ? 2 : command.align];
-                    const double halfMhz = (receiver.running() && receiver.sampleRate() > 0 ? receiver.sampleRate() : settings.capture.sampleRate) / 2e6;
+                    const double halfMhz = (receiver.running() && receiver.sampleRate() > 0 ? receiver.sampleRate() : settings.capture.sampleRate)
+                        * (selected >= 0 && selected < (int)radios.size() && radios[selected].board == "rtlsdr" ? receiver.config().usableHalf : .5) / 1e6;   // as the shaded window on the page
                     const double ifHz = satMhz * 1e6 - settings.capture.lnbHz + receiver.config().correctionHz;
                     if (!receiver.setCenterIf(ifHz)) error = "That capture centre is not possible";
                     else {
-                        settings.capture.centerIfHz = ifHz; persist();
+                        settings.capture.centerIfHz = ifHz;
+                        // where the user put the window is remembered for this radio: the next Start receiving opens it there
+                        if (receiver.running() && selected >= 0 && selected < (int)radios.size()) settings.rxPositions[radioKey(radios[selected])] = satMhz;
+                        persist();
                         char range[96]; std::snprintf(range, sizeof range, "%.1f to %.1f MHz", satMhz - halfMhz, satMhz + halfMhz);
                         web.setMessage(std::string("RX window: ") + range);
                     }

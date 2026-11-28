@@ -5,7 +5,7 @@
 #include <string>
 
 struct MultiCommand {
-    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, SaveCapturePosition, CalibrationPromptSeen, Shutdown, AutoStart, AutoStop, RecordSet, RecordOpen, LnbSet } action;
+    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, CalibrationPromptSeen, Shutdown, AutoStart, AutoStop, RecordSet, RecordOpen, LnbSet } action;
     int device = -1;
     unsigned id = 0;
     double gain = 30;
