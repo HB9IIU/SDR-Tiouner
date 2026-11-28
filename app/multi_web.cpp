@@ -1,4 +1,5 @@
 #include "version.h"
+#include "service_label.h"
 #include "multi_web.h"
 #include "multi_web_page.h"
 #include "auto_monitor_page.h"
@@ -6,6 +7,7 @@
 #include "magic_eye.h"
 #include "multi_bootstrap_css.h"
 #include "batc_ws.h"
+#include "batc_chat.h"
 #include "netcompat.h"
 #include <atomic>
 #include <chrono>
@@ -110,10 +112,12 @@ struct MultiWeb::Impl {
         std::ostringstream out; out.precision(12);
         const auto config = receiver.config();
         const auto gainState = receiver.gainStatus();
-        bool rtlRadio = false;
-        { std::lock_guard<std::mutex> lock(mutex); rtlRadio = selected >= 0 && selected < (int)radios.size() && radios[selected].board == "rtlsdr"; }
+        bool rtlRadio = false, plutoRadio = false;
+        { std::lock_guard<std::mutex> lock(mutex); rtlRadio = selected >= 0 && selected < (int)radios.size() && radios[selected].board == "rtlsdr"; plutoRadio = selected >= 0 && selected < (int)radios.size() && radios[selected].board == "pluto"; }
+        // the width the PlutoSDR's analog filter really has (0 = not known for this radio): what was asked, at most 95% of the sample rate (as the radio driver sets it)
+        const double filterMhz = plutoRadio && receiver.sampleRate() > 0 ? std::min(config.filterHz > 0 ? config.filterHz : 8e6, receiver.sampleRate() * 0.95) / 1e6 : 0;
         out << "{\"version\":\"" << SDR_TIOUNER_VERSION << "\",\"beta\":" << (SDR_TIOUNER_BETA ? "true" : "false") << ",\"running\":" << (receiver.running() ? "true" : "false")
-            << ",\"sampleRate\":" << receiver.sampleRate() << ",\"centerMhz\":" << (config.centerIfHz + config.lnbHz - config.correctionHz) / 1e6 << ",\"alignTargets\":[" << receiver.alignTargetsMhz()[0] << ","
+            << ",\"sampleRate\":" << receiver.sampleRate() << ",\"filterMhz\":" << filterMhz << ",\"centerMhz\":" << (config.centerIfHz + config.lnbHz - config.correctionHz) / 1e6 << ",\"alignTargets\":[" << receiver.alignTargetsMhz()[0] << ","
               << receiver.alignTargetsMhz()[1] << "," << receiver.alignTargetsMhz()[2] << "]"
             << ",\"rtlRadio\":" << (rtlRadio ? "true" : "false") << ",\"maxChannels\":" << (rtlRadio ? std::min<unsigned>(2,config.maxChannels) : config.maxChannels) << ",\"sourceDrops\":" << receiver.sourceDrops()
             << ",\"sourceError\":\"" << escape(receiver.sourceError()) << "\",\"channels\":[";
@@ -123,8 +127,10 @@ struct MultiWeb::Impl {
         for (size_t i = 0; i < channels.size(); ++i) {
             const auto& ch = channels[i]; const auto& tel = ch.telemetry;
             std::string name, provider;
-            for (const auto& service : ch.transport.services)
-                if (service.havePmt && std::any_of(service.streams.begin(), service.streams.end(), [](const TsStream& stream) { return stream.kind == "video"; })) { name = service.name; provider = service.provider; break; }
+            if (const auto* service = stationService(ch.transport)) {
+                name = service->name;
+                provider = service->provider;
+            }
             if (i) out << ',';
             out << "{\"id\":" << ch.id << ",\"revision\":" << ch.revision << ",\"frequency\":" << ch.config.satelliteMhz
                 << ",\"symbolRate\":" << ch.config.symbolRate / 1000 << ",\"standardHint\":" << ch.config.standard
@@ -310,6 +316,7 @@ struct MultiWeb::Impl {
             reply(200, "text/html; charset=utf-8", page); return;
         }
         if (path == "/api/state") { reply(200, "application/json", state()); return; }
+        if (path == "/assets/batc-chat.js") { reply(200, "text/javascript; charset=utf-8", batcChatScript); return; }
         if (path == "/assets/bootstrap.css") { reply(200, "text/css; charset=utf-8", multiBootstrapCss); return; }
         if (path.rfind("/stream/", 0) == 0) {
             char* tail = nullptr; auto id = strtoul(path.c_str() + 8, &tail, 10);
@@ -342,6 +349,12 @@ bool MultiWeb::start(int port, int videoBase, std::string& error) {
     for (int i = 0; i < 4; ++i) { char text[9]; snprintf(text, sizeof text, "%08x", (unsigned)random()); p_->token += text; }
     p_->listener = socket(AF_INET, SOCK_STREAM, 0); sockaddr_in address{};
     address.sin_family = AF_INET; address.sin_addr.s_addr = htonl(INADDR_ANY); address.sin_port = htons(port);
+#ifndef _WIN32
+    // Linux and macOS keep a just-closed port busy for about a minute: without this a quick restart fails. (A port that another program
+    // is listening on is still refused. Not on Windows, where the same option would let two programs share the port.)
+    const int reuse = 1;
+    if (p_->listener != kBadSock) setsockopt(p_->listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
+#endif
     if (p_->listener == kBadSock || bind(p_->listener, (sockaddr*)&address, sizeof address) != 0 || listen(p_->listener, 16) != 0) {
         if (p_->listener != kBadSock) sockClose(p_->listener); p_->listener = kBadSock;
         error = answersAsSdrTiouner(port) ? "Already running at http://127.0.0.1:" + std::to_string(port) + "/ : use that one, or close it first."

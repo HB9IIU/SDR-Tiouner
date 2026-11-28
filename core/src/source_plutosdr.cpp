@@ -13,6 +13,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <net/if.h>   // IFF_LOOPBACK
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>

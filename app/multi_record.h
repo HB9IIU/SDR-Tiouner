@@ -1,7 +1,8 @@
 // Records the untouched MPEG transport stream of every running channel (except the beacon, which runs all day) to a .ts file (VLC plays it): no re-encoding, no work for the decoders.
-// The files go to one folder, one per channel and tuning: a retune or a lost station ends its file, a new one starts for the next tuning.
+// Files are grouped by callsign, one per channel and tuning: a retune or a lost station ends its file.
 #pragma once
 #include "auto_monitor.h"
+#include "service_label.h"
 #include "dect2/multi_receiver.h"
 #include <atomic>
 #include <cctype>
@@ -53,6 +54,7 @@ public:
             auto writer = std::make_unique<Writer>();
             writer->directory = directory;
             writer->mhz = channel.config.satelliteMhz;
+            setLabel(*writer, serviceName(channel));
             Writer* raw = writer.get();
             writer->th = std::thread([this, raw, stream] { run(*raw, stream); });
             writers_[channel.id] = std::move(writer);
@@ -94,23 +96,8 @@ private:
         std::string label;   // the name of the station for the file name, once it is known
     };
 
-    // The name of the station as the cards show it (the first service that has a video stream), made safe for a file name
     static std::string serviceName(const dect2::ChannelStatus& channel) {
-        for (const auto& service : channel.transport.services) {
-            if (!service.havePmt) continue;
-            bool video = false;
-            for (const auto& stream : service.streams) if (stream.kind == "video") video = true;
-            if (!video) continue;
-            std::string clean;
-            for (unsigned char c : service.name) {
-                if (std::isalnum(c) || c == '-' || c == '.') clean += (char)c;
-                else if (!clean.empty() && clean.back() != '_') clean += '_';
-                if (clean.size() >= 40) break;
-            }
-            while (!clean.empty() && clean.back() == '_') clean.pop_back();
-            return clean;
-        }
-        return {};
+        return recordingCallsign(channel.transport);
     }
     static void setLabel(Writer& w, const std::string& name) { std::lock_guard<std::mutex> lock(w.labelMutex); w.label = name; }
     static std::string label(Writer& w) { std::lock_guard<std::mutex> lock(w.labelMutex); return w.label; }
@@ -122,7 +109,7 @@ private:
 #else
         localtime_r(&now, &local);
 #endif
-        char text[32]; std::strftime(text, sizeof text, "%Y%m%d-%H%M%S", &local);
+        char text[32]; std::strftime(text, sizeof text, "%Y-%m-%d_%H%M%S", &local);
         return text;
     }
 
@@ -134,12 +121,22 @@ private:
         std::vector<uint8_t> held;   // what came meanwhile
         std::chrono::steady_clock::time_point firstAt{};
         bool failed = false;
-        // The first call opens the file, named with the date, the frequency and the station; false when that is not possible.
+        fs::path savedPath;
+        std::string savedLabel;
+        // Open a dated file inside the station folder; false when that is not possible.
         auto open = [&]() {
-            std::error_code ec; fs::create_directories(w.directory, ec);
+            std::lock_guard<std::mutex> pathLock(pathsMutex_);
             char freq[24]; std::snprintf(freq, sizeof freq, "%.3f", w.mhz);
-            const std::string name = label(w);
-            out.open(w.directory / (stamp() + "_" + freq + "MHz" + (name.empty() ? "" : "_" + name) + ".ts"), std::ios::binary);
+            savedLabel = label(w);
+            const auto folder = w.directory / (savedLabel.empty() ? std::string("Unknown_") + freq + "MHz" : savedLabel);
+            std::error_code ec; fs::create_directories(folder, ec);
+            if (ec) { fail("Recording stopped: cannot create " + folder.generic_string()); failed = true; return false; }
+            const auto date = stamp();
+            savedPath = folder / (date + ".ts");
+            // Multiple channels or quick restarts can share a timestamp. Never overwrite.
+            for (unsigned suffix = 2; fs::exists(savedPath); ++suffix)
+                savedPath = folder / (date + "_" + std::to_string(suffix) + ".ts");
+            out.open(savedPath, std::ios::binary);
             if (!out) { fail("Recording stopped: cannot write to " + w.directory.generic_string()); failed = true; return false; }
             files_++;
             return true;
@@ -171,11 +168,25 @@ private:
             out.write(reinterpret_cast<const char*>(held.data()), (std::streamsize)held.size()); bytes_ += held.size();
         }
         if (out.is_open()) out.close();
+        // A callsign may arrive after the initial ten-second buffering window.
+        const auto finalLabel = label(w);
+        if (!savedPath.empty() && savedLabel.empty() && !finalLabel.empty()) {
+            std::lock_guard<std::mutex> pathLock(pathsMutex_);
+            std::error_code ec;
+            const auto folder = w.directory / finalLabel;
+            fs::create_directories(folder, ec);
+            auto destination = folder / savedPath.filename();
+            for (unsigned suffix = 2; !ec && fs::exists(destination); ++suffix)
+                destination = folder / (savedPath.stem().string() + "_" + std::to_string(suffix) + ".ts");
+            if (!ec) fs::rename(savedPath, destination, ec);
+            if (ec) fail("Recording saved in " + savedPath.generic_string() + ": could not move it into the callsign folder.");
+        }
         { std::lock_guard<std::mutex> lock(stream->mutex); stream->closed = true; }
         w.done = true;
     }
 
     std::map<unsigned, std::unique_ptr<Writer>> writers_;
+    inline static std::mutex pathsMutex_;
     std::atomic<uint64_t> files_{0}, bytes_{0};
     bool wasEnabled_ = false;
     std::chrono::steady_clock::time_point startedAt_{}, nextDiskCheck_{};

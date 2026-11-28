@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SDR-Tiouner
+Comment=Multi-channel QO-100 DATV receiver
+Exec=sdr-tiouner --from-menu
+Icon=sdr-tiouner
+Terminal=true
+Categories=AudioVideo;HamRadio;
+Keywords=DATV;QO-100;SDR;DVB-S2;

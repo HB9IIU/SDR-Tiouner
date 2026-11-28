@@ -1,0 +1,5 @@
+# files used on Linux keep Unix line ends, also in a checkout made on Windows
+packaging/linux/sdr-tiouner text eol=lf
+packaging/linux/sdr-tiouner.desktop text eol=lf
+tools/package/make_deb_ubuntu.sh text eol=lf
+*.png binary

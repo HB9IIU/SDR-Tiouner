@@ -19,3 +19,7 @@ __pycache__/
 
 # local recovery snapshots
 .local-backups/
+
+# Ubuntu package build
+build-linux/
+*.deb

@@ -168,6 +168,7 @@ target_include_directories(onair_multi PRIVATE app core/src)
 target_link_libraries(onair_multi PRIVATE dect2core OpenSSL::SSL OpenSSL::Crypto)
 if(WIN32 AND EXISTS ${CMAKE_SOURCE_DIR}/packaging/windows/sdr_tiouner.rc)
   enable_language(RC)
+  target_include_directories(onair_multi PRIVATE $<$<COMPILE_LANGUAGE:RC>:${CMAKE_SOURCE_DIR}/packaging/windows>)
   target_sources(onair_multi PRIVATE packaging/windows/sdr_tiouner.rc)   # the program's icon and version information
 endif()
 

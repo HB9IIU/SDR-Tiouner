@@ -1,0 +1,18 @@
+#!/bin/sh
+# Starts SDR-Tiouner from the Ubuntu package. The program itself is in /opt/sdr-tiouner, where a normal user cannot write; it keeps its
+# settings, recordings and video cache next to the path it was started with. So it is started through a link in ~/SDR-Tiouner.
+app=/opt/sdr-tiouner
+dir="${SDR_TIOUNER_HOME:-$HOME/SDR-Tiouner}"
+
+menu=0
+if [ "$1" = "--from-menu" ]; then menu=1; shift; fi
+
+mkdir -p "$dir" && ln -sfn "$app/SDR-Tiouner" "$dir/.sdr-tiouner" || exit 1
+[ -f "$dir/multi-receiver.ini" ] || cp "$app/multi-receiver.ini" "$dir/multi-receiver.ini" || exit 1
+
+if [ "$menu" = 1 ]; then
+    # started from the applications menu: keep the terminal window open when something went wrong, so the message can be read
+    "$dir/.sdr-tiouner" "$@" || { printf '\nPress Enter to close this window...'; read -r _; }
+else
+    exec "$dir/.sdr-tiouner" "$@"
+fi

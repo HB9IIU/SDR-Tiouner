@@ -38,7 +38,7 @@ The browser tiles are re-encoded to at most 960x540 H.264 for WebRTC. Next to th
 - The stream starts when the channel runs and restarts by itself after a retune.
 ## Recording
 
-The **Record** button in the menu (on the Receiver and on the Auto Monitor page) writes the original transport stream of every running channel to `.ts` files in the `recordings` folder next to the program. There is one file per channel and tuning, named with the date, the frequency and the name of the station, and VLC plays it.
+The **Record** button in the menu (on the Receiver and on the Auto Monitor page) writes the original transport stream of every running channel to `.ts` files in the `recordings` folder next to the program. There is one file per channel and tuning. Files are grouped into uppercase callsign folders, for example `recordings/PF2A/2026-10-25_103045.ts`, and VLC plays them. The same folder is reused for future transmissions. If the callsign is unavailable, files are saved under `Unknown_<frequency>MHz`; a callsign received later moves the file into its callsign folder when that recording closes. Duplicate timestamps receive a numeric suffix so existing files are preserved.
 
 - The beacon is not recorded, because it runs all day.
 - Recording stops by itself when less than 1 GB of disk is free, and it never starts by itself.

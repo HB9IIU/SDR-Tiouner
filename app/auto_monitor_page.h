@@ -44,9 +44,13 @@ canvas{display:block;width:100%}
 #activity-spectrum{height:130px;pointer-events:none}
 #error{color:#ffa998;font-size:14px;margin-bottom:12px}#error:empty{display:none}
 #grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:14px auto 0}
+article[hidden]{display:none}
 article{border-top:3px solid var(--channel,#82d8b2);transition:box-shadow .2s}article:hover{box-shadow:0 14px 38px #000a}
 .who{display:flex;align-items:baseline;gap:8px;min-width:0;overflow:hidden}.station{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rate{font-size:13px;color:#8196b1;white-space:nowrap}
 .hdr-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.hdr-right>.badge{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.header-eye{min-height:36px!important;gap:6px!important}.header-eye canvas{width:36px!important;height:36px!important}.header-eye span{order:-1;font-size:11px!important;line-height:14px!important;flex:0 0 46px!important;width:46px!important;text-align:right}
+article>.card-header{padding:8px 14px;min-height:54px}
 .picture{position:relative;background:#000;aspect-ratio:16/9}
 article.live .picture{cursor:zoom-in}
 video{display:block;width:100%;height:100%;object-fit:contain;background:#000}
@@ -61,7 +65,7 @@ video{display:block;width:100%;height:100%;object-fit:contain;background:#000}
 .volume::-moz-range-track{height:.5rem;border-radius:1rem;background:#33465f}.volume::-moz-range-progress{height:.5rem;border-radius:1rem;background:#83d6b2}.volume::-moz-range-thumb{width:1rem;height:1rem;border-radius:50%;border:0;background:#83d6b2}
 #lightbox{position:fixed;inset:0;z-index:1060;display:none;align-items:center;justify-content:center;background:rgba(4,7,12,.84)}#lightbox.open{display:flex}
 .lb-box{background:#0f1927;border:1px solid var(--oa-line);border-radius:16px;overflow:hidden;box-shadow:0 18px 50px #000c}
-.lb-head{display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--oa-line)}.lb-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-head{display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--oa-line)}.lb-heading{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:4px 18px}.lb-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lb-info{font-size:12px;color:#a9bbd3;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .lb-stage{background:#000;cursor:zoom-out}.lb-stage video{width:100%;height:100%}
 #quit-dialog{position:fixed;inset:0;z-index:1070;display:none;align-items:center;justify-content:center;background:rgba(4,7,12,.7)}#quit-dialog.open{display:flex}.qd-box{width:min(380px,calc(100vw - 32px));background:#0f1927;border:1px solid var(--oa-line);border-radius:16px;padding:20px;box-shadow:0 18px 50px #000c}.qd-box p{margin:8px 0 16px;color:#adc2dc;font-size:14px}.qd-actions{display:flex;justify-content:flex-end;gap:8px}.qd-actions button{padding:5px 14px;border-radius:6px;font-size:14px;cursor:pointer;color:#c4d3e6;background:transparent;border:1px solid #3a4d66}.qd-actions button:hover{background:#27394f;color:#fff}.qd-actions #qd-ok{color:#fff;background:#dc3545;border-color:#dc3545}.qd-actions #qd-ok:hover{background:#c22d3b}
 #goodbye{position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;background:radial-gradient(1100px 560px at 8% -12%,#143552 0,transparent 62%),radial-gradient(900px 520px at 104% -4%,#26306a 0,transparent 58%),#070b12}.gb-box img{width:72px;height:72px;border-radius:16px;object-fit:cover;box-shadow:0 0 30px #83d6b24d}.gb-box h1{font-size:26px;font-weight:700;margin:18px 0 8px;color:#e5edf8}.gb-box p{color:#adc2dc;margin:4px 0}.gb-box .gb-73{color:#83d6b2;margin-top:14px}
@@ -76,20 +80,29 @@ video{display:block;width:100%;height:100%;object-fit:contain;background:#000}
 <div id="error" role="alert"></div>
 <section class="card" id="spec-panel" aria-label="Read-only BATC Spectrum"><div class="card-header spec-head"><strong>BATC Spectrum</strong><span id="spectrum-status" class="sub">Waiting for spectrum</span></div><div class="plot"><canvas id="activity-spectrum" role="img" aria-label="Live BATC spectrum from 10490.5 to 10499.5 MHz; display only"></canvas></div></section>
 <div id="grid"></div></main>
-<div id="quit-dialog" role="alertdialog" aria-labelledby="qd-title"><div class="qd-box"><b id="qd-title">Quit SDR-Tiouner?</b><p>This stops the receiver and all streams, including Stream out.</p><div class="qd-actions"><button id="qd-cancel" type="button">Cancel</button><button id="qd-ok" type="button">Quit</button></div></div></div><div id="lightbox" role="dialog" aria-label="Enlarged picture"><div class="lb-box"><div class="lb-head"><strong class="lb-title"></strong><span class="lb-vol"></span><button id="lb-close" type="button">Close</button></div><div class="lb-stage"></div></div></div>
+<div id="quit-dialog" role="alertdialog" aria-labelledby="qd-title"><div class="qd-box"><b id="qd-title">Quit SDR-Tiouner?</b><p>This stops the receiver and all streams, including Stream out.</p><div class="qd-actions"><button id="qd-cancel" type="button">Cancel</button><button id="qd-ok" type="button">Quit</button></div></div></div><div id="lightbox" role="dialog" aria-label="Enlarged picture"><div class="lb-box"><div class="lb-head"><div class="lb-heading"><strong class="lb-title"></strong><span class="lb-info"></span></div><span class="lb-vol"></span><button id="lb-close" type="button">Close</button></div><div class="lb-stage"></div></div></div>
 <script src="/assets/playback.js"></script>
 <script src="/assets/magic-eye.js"></script><script>
-const token='__CONTROL_TOKEN__',views=new Map();let state=null,audioId=null,disabledSince=0,nextStart=0;
+const token='__CONTROL_TOKEN__',views=new Map();let state=null,disabledSince=0,nextStart=0;
 async function command(action){try{const r=await fetch('/api/auto/'+action,{method:'POST',headers:{'X-OnAir-Control':token}});if(!r.ok)throw Error(await r.text());document.querySelector('#error').textContent='';}catch(e){document.querySelector('#error').textContent=e.message;}}
 
 document.querySelector('#layout').onchange=e=>document.querySelector('#grid').style.gridTemplateColumns='repeat('+e.target.value+',minmax(0,1fr))';
 
-const lb=document.querySelector('#lightbox'),lbStage=lb.querySelector('.lb-stage'),lbHead=lb.querySelector('.lb-head'),lbTitle=lb.querySelector('.lb-title'),lbVol=lb.querySelector('.lb-vol');
+const lb=document.querySelector('#lightbox'),lbStage=lb.querySelector('.lb-stage'),lbHead=lb.querySelector('.lb-head'),lbTitle=lb.querySelector('.lb-title'),lbInfo=lb.querySelector('.lb-info'),lbVol=lb.querySelector('.lb-vol');
 let lbMem=null;
 // The picture is the largest 16:9 that fits the browser window (never more than 1600 px wide: the browser stream is 960x540 at most).
 function lbSize(){if(!lbMem)return;const w=Math.floor(Math.min(window.innerWidth*.94,1600,(window.innerHeight*.94-lbHead.offsetHeight)*16/9));lbStage.style.width=w+'px';lbStage.style.height=Math.round(w*9/16)+'px';}
 function lbRestore(){if(!lbMem)return;lbMem.pictureBox.insertBefore(lbMem.v.video,lbMem.videoNext);lbMem.volParent.insertBefore(lbMem.v.vol,lbMem.volNext);lbMem=null;}
-function lbOpen(v){lbRestore();lbMem={v,pictureBox:v.video.parentNode,videoNext:v.video.nextSibling,volParent:v.vol.parentNode,volNext:v.vol.nextSibling};lbStage.append(v.video);lbVol.append(v.vol);lbTitle.textContent=(v.el.querySelector('strong').textContent+' '+v.el.querySelector('.rate').textContent).trim();lb.classList.add('open');lbSize();v.video.play().catch(()=>{});}
+function streamInfo(ch){if(!ch)return '';const parts=[];
+if(Number.isFinite(ch.frequency))parts.push(ch.frequency.toFixed(3)+' MHz');
+if(Number.isFinite(ch.symbolRate))parts.push(ch.symbolRate+' kS/s');
+const mode=({1:'DVB-S',2:'DVB-S2',3:'DVB-S2X'})[ch.standard];
+if(ch.locked){if(mode)parts.push(mode);if(ch.modulation)parts.push([ch.modulation,ch.fec].filter(Boolean).join(' '));if(Number.isFinite(ch.mer))parts.push('MER '+ch.mer.toFixed(1)+' dB');}
+else parts.push('No lock');
+if(Number.isFinite(ch.bitrate)&&ch.bitrate>0)parts.push((ch.bitrate/1000).toFixed(0)+' kb/s');
+return parts.join(' | ');}
+function lbRefresh(){if(!lbMem)return;const v=lbMem.v;lbTitle.textContent=v.el.querySelector('strong').textContent;lbInfo.textContent=streamInfo(v.channel);lbSize();}
+function lbOpen(v){lbRestore();lbMem={v,pictureBox:v.video.parentNode,videoNext:v.video.nextSibling,volParent:v.vol.parentNode,volNext:v.vol.nextSibling};lbStage.append(v.video);lbVol.append(v.vol);lb.classList.add('open');lbRefresh();v.video.play().catch(()=>{});}
 function lbClose(){lbRestore();lb.classList.remove('open');}
 function lbStep(dir){if(!lbMem)return;const all=[...views.values()].filter(x=>x.el.classList.contains('live')||x===lbMem.v).sort((p,q)=>(parseInt(p.el.style.order)||0)-(parseInt(q.el.style.order)||0)),i=all.indexOf(lbMem.v);if(all.length>1)lbOpen(all[(i+dir+all.length)%all.length]);}
 lb.addEventListener('mousedown',e=>{if(e.target===lb)lbClose();});lbStage.onclick=lbClose;document.querySelector('#lb-close').onclick=lbClose;window.addEventListener('resize',lbSize);
@@ -113,14 +126,6 @@ document.querySelector('#qd-cancel').onclick=quitHide;qd.addEventListener('mouse
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&qd.classList.contains('open'))quitHide();});
 document.querySelector('#qd-ok').onclick=async()=>{quitHide();try{const r=await fetch('/api/shutdown',{method:'POST',headers:{'X-OnAir-Control':token}});if(!r.ok)throw Error(await r.text());showGoodbye();}catch(e){if(e instanceof TypeError)showGoodbye();else document.querySelector('#error').textContent=e.message;}};
 
-// Two rows of cards (more than one row's worth): make the grid just narrow enough that all rows and the spectrum fit the window.
-let fitCount=-1;
-function fitGrid(){const grid=document.querySelector('#grid'),spec=document.querySelector('#spec-panel'),first=[...views.values()][0];grid.style.maxWidth='';spec.style.maxWidth='';spec.style.marginLeft=spec.style.marginRight='';if(!first)return;
-const cols=Math.max(1,getComputedStyle(grid).gridTemplateColumns.split(' ').length),rows=Math.ceil(views.size/cols);if(rows<2)return;
-const pic=first.el.querySelector('.picture'),slim=first.el.querySelector('.slim'),extra=first.el.offsetHeight-pic.offsetHeight;
-const top=grid.getBoundingClientRect().top+window.scrollY,avail=window.innerHeight-top-20,gap=14,per=(avail-(rows-1)*gap)/rows,w=(per-extra)*16/9,gridW=cols*w+(cols-1)*gap;
-if(gridW>0&&gridW<grid.parentElement.clientWidth-48){grid.style.maxWidth=spec.style.maxWidth=Math.max(gridW,cols*220)+'px';spec.style.marginLeft=spec.style.marginRight='auto';}}
-window.addEventListener('resize',fitGrid);document.querySelector('#layout').addEventListener('change',()=>setTimeout(fitGrid,0));
 function disconnect(v){v.generation++;if(v.pc)v.pc.close();v.pc=null;v.video.srcObject=null;v.busy=false;if(v.session){fetch(v.session,{method:'DELETE'}).catch(()=>{});v.session=null;}}
 async function connect(v){if(!playbackActive||v.pc||v.busy||Date.now()<v.retry)return;v.busy=true;const generation=v.generation,pc=new RTCPeerConnection({bundlePolicy:'max-bundle'});v.pc=pc;const current=()=>playbackActive&&v.generation===generation&&v.pc===pc;
 try{pc.addTransceiver('video',{direction:'recvonly'});pc.addTransceiver('audio',{direction:'recvonly'});pc.ontrack=e=>{if(!current())return;const stream=v.video.srcObject||new MediaStream();stream.addTrack(e.track);v.video.srcObject=stream;v.video.play().catch(()=>{});};pc.onconnectionstatechange=()=>{if(current()&&['failed','disconnected','closed'].includes(pc.connectionState)){disconnect(v);v.retry=Date.now()+2000;}};
@@ -128,28 +133,34 @@ await pc.setLocalDescription(await pc.createOffer());if(pc.iceGatheringState!=='
 const endpoint=window.location.protocol+'//'+window.location.hostname+':' +v.channel.videoPort+'/onair/whep',r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/sdp'},body:pc.localDescription.sdp,signal:AbortSignal.timeout(4000)});if(r.status!==201)throw Error('Waiting for publisher');const location=r.headers.get('Location'),session=location?new URL(location,endpoint).href:null;if(!current()){if(session)fetch(session,{method:'DELETE'}).catch(()=>{});return;}v.session=session;await pc.setRemoteDescription({type:'answer',sdp:await r.text()});v.videoError='';
 }catch(e){if(current()){disconnect(v);v.retry=Date.now()+2000;v.videoError=e.message;v.el.title=e.message;}}finally{if(current())v.busy=false;}}
 const colors=['#82d8b2','#f0c87a','#99b9ff','#d9a5ee'],icoVolOn='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',icoVolOff='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>';
-// One card at a time has sound (slider above 0); the speaker button switches it on (80) or off.
-function applyAudio(volume){for(const [id,x]of views){const active=id===audioId;x.video.muted=!active;x.video.volume=active?volume:0;if(!active){x.volume.value=0;}x.volume.style.setProperty('--v',x.volume.value+'%');x.sound.innerHTML=active?icoVolOn:icoVolOff;x.sound.title=active?'Mute':'Unmute';if(active)x.video.play().catch(()=>{});}}
-function makeView(card){const el=document.createElement('article');el.className='card';el.dataset.card=card.uid;el.style.setProperty('--channel',colors[views.size%colors.length]);el.innerHTML='<div class="card-header"><div class="who station"><strong></strong><span class="rate"></span></div><div class="hdr-right"><div class="vol"><input class="volume" type="range" min="0" max="100" step="1" value="0" aria-label="Audio volume" title="Volume (0 = mute)"><button class="sound" type="button" aria-label="Mute or unmute"></button></div><span class="badge"></span></div></div><div class="picture"><video autoplay muted playsinline></video><div class="empty">Waiting for assignment</div></div><div class="slim"></div>';document.querySelector('#grid').append(el);const v={el,video:el.querySelector('video'),volume:el.querySelector('.volume'),sound:el.querySelector('.sound'),vol:el.querySelector('.vol'),pc:null,session:null,generation:0,busy:false,retry:0,revision:-1,channel:null,videoError:''};v.video.volume=0;v.sound.innerHTML=icoVolOff;v.sound.title='Unmute';
-v.eye=new MagicEye(el);
-v.volume.oninput=()=>{const volume=Number(v.volume.value)/100;audioId=volume>0?card.uid:null;applyAudio(volume);};
-v.sound.onclick=()=>{if(audioId===card.uid){audioId=null;applyAudio(0);}else{audioId=card.uid;v.volume.value=80;applyAudio(.8);}};
+// Each card has its own sound (slider above 0), several can play together; the speaker button switches it on (80) or off.
+function applyAudio(v){const level=Number(v.volume.value),active=level>0;v.video.muted=!active;v.video.volume=level/100;v.volume.style.setProperty('--v',level+'%');v.sound.innerHTML=active?icoVolOn:icoVolOff;v.sound.title=active?'Mute':'Unmute';if(active)v.video.play().catch(()=>{});}
+// Allow publishers 15 seconds to produce their first picture; keep hidden views connected.
+function updateVideoVisibility(v,ch,hasPicture,active,running,now){
+if(hasPicture||!running||!ch?.enabled||!ch.locked){v.noVideoSince=null;v.noVideo=false;}
+else if(active){if(v.noVideoSince==null)v.noVideoSince=now;v.noVideo=now-v.noVideoSince>=15000;}
+v.el.hidden=!!v.noVideo;
+}
+function makeView(card){const el=document.createElement('article');el.className='card';el.dataset.card=card.uid;el.style.setProperty('--channel',colors[views.size%colors.length]);el.innerHTML='<div class="card-header"><div class="who station"><strong></strong><span class="rate"></span></div><div class="hdr-right"><div class="vol"><input class="volume" type="range" min="0" max="100" step="1" value="0" aria-label="Audio volume" title="Volume (0 = mute)"><button class="sound" type="button" aria-label="Mute or unmute"></button></div><span class="badge"></span></div></div><div class="picture"><video autoplay muted playsinline></video><div class="empty">Waiting for assignment</div></div><div class="slim"></div>';document.querySelector('#grid').append(el);const v={el,video:el.querySelector('video'),volume:el.querySelector('.volume'),sound:el.querySelector('.sound'),vol:el.querySelector('.vol'),pc:null,session:null,generation:0,busy:false,retry:0,revision:-1,channel:null,videoError:'',noVideoSince:null,noVideo:false};v.video.volume=0;v.sound.innerHTML=icoVolOff;v.sound.title='Unmute';
+v.eye=new MagicEye(el.querySelector('.hdr-right'));v.eye.node.classList.add('header-eye');
+v.volume.oninput=()=>applyAudio(v);
+v.sound.onclick=()=>{v.volume.value=Number(v.volume.value)>0?0:80;applyAudio(v);};
 v.el.querySelector('.picture').onclick=()=>{if(v.el.classList.contains('live'))lbOpen(v);};
 views.set(card.uid,v);return v;}
 async function poll(){try{const r=await fetch('/api/state',{signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error('Receiver unavailable');state=await r.json();const a=state.autoMonitor;headerRefresh();recUpdate();updUpdate();document.querySelector('#status').textContent=a.message+' · '+(state.batcSpectrum.length?'BATC live':'BATC unavailable')+' · radio '+(state.running?'running':'stopped');
 // The monitor starts the radio itself and, while this page is the active one, keeps the scanner running: if it is found
 // stopped for 3 s (radio dropout, a manual stop) it is started again, at most every 8 s.
-if(a.enabled||!playbackActive)disabledSince=0;else{if(!disabledSince)disabledSince=Date.now();if(Date.now()-disabledSince>=3000&&Date.now()>=nextStart){nextStart=Date.now()+8000;command('start');}}drawActivitySpectrum();
+if(a.enabled||!playbackActive)disabledSince=0;else{if(!disabledSince)disabledSince=Date.now();if(Date.now()-disabledSince>=3000&&Date.now()>=nextStart){nextStart=Date.now()+8000;command('start');}}
 const uids=new Set(a.cards.map(c=>c.uid));for(const [id,v]of views)if(!uids.has(id)){disconnect(v);v.el.remove();views.delete(id);}
 for(const card of a.cards){const ch=card.channel?state.channels.find(c=>c.id===card.channel):null,v=views.get(card.uid)||makeView(card);
-v.eye.update(ch,state.running);if(ch){v.channel=ch;if(v.revision!==ch.revision){disconnect(v);v.revision=ch.revision;v.retry=0;}}else{v.channel=null;v.revision=-1;if(v.pc)disconnect(v);}
+v.eye.update(ch,state.running);if(ch){v.channel=ch;if(v.revision!==ch.revision){disconnect(v);v.revision=ch.revision;v.retry=0;v.noVideoSince=null;v.noVideo=false;}}else{v.channel=null;v.revision=-1;if(v.pc)disconnect(v);}
 const name=card.beacon?'Beacon':(ch&&ch.service)||card.frequency.toFixed(3)+' MHz';
 v.el.querySelector('strong').textContent=name;{const bd=v.el.querySelector('.badge');bd.textContent=card.lost?'LOST':!ch||!ch.enabled?'IDLE':ch.locked?'LOCKED':'ACQUIRING';bd.classList.toggle('lock',!!ch&&ch.enabled&&ch.locked&&!card.lost);bd.classList.toggle('lost',!!card.lost);}v.el.querySelector('.rate').textContent=card.symbolRate+' kS/s';
 v.el.querySelector('.station').title=name+' · '+card.frequency.toFixed(3)+' MHz · '+card.symbolRate+' kS/s';v.volume.setAttribute('aria-label','Volume for '+name);v.el.title=(ch&&ch.error)||v.videoError||'';
-const hasPicture=!!ch&&ch.enabled&&v.video.readyState>=2&&v.video.videoWidth>0;v.el.querySelector('.empty').style.display=hasPicture?'none':'grid';v.el.classList.toggle('live',hasPicture);v.el.querySelector('.slim').textContent=ch&&ch.locked&&ch.modulation?'SNR/MER '+ch.snr.toFixed(1)+' / '+ch.mer.toFixed(1)+' dB · '+(({1:'DVB-S',2:'DVB-S2',3:'DVB-S2X'})[ch.standard]||'')+' '+ch.modulation+' '+ch.fec:'';
+const hasPicture=!!ch&&ch.enabled&&v.video.readyState>=2&&v.video.videoWidth>0;updateVideoVisibility(v,ch,hasPicture,playbackActive,state.running,Date.now());v.el.querySelector('.empty').style.display=hasPicture?'none':'grid';v.el.classList.toggle('live',hasPicture);v.el.querySelector('.slim').textContent=ch&&ch.locked&&ch.modulation?'SNR/MER '+ch.snr.toFixed(1)+' / '+ch.mer.toFixed(1)+' dB · '+(({1:'DVB-S',2:'DVB-S2',3:'DVB-S2X'})[ch.standard]||'')+' '+ch.modulation+' '+ch.fec:'';
 v.el.querySelector('.empty').textContent=card.beacon&&a.beaconMissing?'No beacon received · check the radio-to-LNB connection and LNB bias (18 V)':card.lost?'Signal lost · '+card.frequency.toFixed(3)+' MHz':!ch||!ch.enabled?(card.beacon?'Waiting for beacon':'Waiting for assignment'):ch.locked?'Waiting for video':card.beacon?'Waiting for beacon':'Acquiring transmission…';
 if(playbackActive&&state.running&&ch&&ch.enabled&&!ch.error)connect(v);else if(v.pc)disconnect(v);}
-[...a.cards].sort((x,y)=>(y.beacon?1:0)-(x.beacon?1:0)||x.frequency-y.frequency).forEach((c,i)=>{const w=views.get(c.uid);if(w)w.el.style.order=i;});if(views.size!==fitCount){fitCount=views.size;fitGrid();}
+[...a.cards].sort((x,y)=>(y.beacon?1:0)-(x.beacon?1:0)||x.frequency-y.frequency).forEach((c,i)=>{const w=views.get(c.uid);if(w)w.el.style.order=i;});lbRefresh();drawActivitySpectrum();
 }catch(e){document.querySelector('#status').textContent='Receiver unavailable';document.querySelector('#error').textContent=e.message;}finally{if(!closing)setTimeout(poll,500);}}
 const activityCanvas=document.querySelector('#activity-spectrum'),activityContext=activityCanvas.getContext('2d');
 function radioWindow(){if(!state||!state.running||!(state.sampleRate>0))return '';const half=state.sampleRate*.98/2e6,lo=state.centerMhz-half,hi=state.centerMhz+half;return ' · radio '+lo.toFixed(1)+'–'+hi.toFixed(1)+' MHz ('+(hi-lo).toFixed(1)+' MHz)';}
@@ -171,14 +182,16 @@ function drawActivitySpectrum(){
  }else{c.fillStyle='#9aafca';c.fillText('Waiting for BATC spectrum',(left+right)/2,(top+bottom)/2);}
  c.restore();const colors=['#82d8b2','#f0c87a','#99b9ff','#d9a5ee'];
  const beaconChannel=(state?.autoMonitor?.cards||[]).find(k=>k.beacon)?.channel;
- for(const [i,ch]of (state?.channels||[]).entries())if(ch.enabled&&ch.locked&&ch.service&&data.length>1&&ch.id!==beaconChannel){
+ for(const [i,ch]of (state?.channels||[]).entries())if(ch.enabled&&ch.locked&&data.length>1){
+  const view=[...views.values()].find(v=>v.channel?.id===ch.id),noVideo=!!view?.noVideo;
+  if(!noVideo&&(!ch.service||ch.id===beaconChannel))continue;
   const bin=Math.round((ch.frequency-10490.5)/9*(data.length-1));if(bin<0||bin>=data.length)continue;
   let sum=0,n=0;for(let j=Math.max(0,bin-3);j<=Math.min(data.length-1,bin+3);j++){sum+=data[j];n++;}
-  const level=spectrumLevel(sum/n),label=ch.service;
+  const level=spectrumLevel(sum/n),label=noVideo?(ch.service?ch.service+' - No video':'No video'):ch.service;
   const half=Math.min((right-left)/2,c.measureText(label).width/2),px=Math.max(left+half,Math.min(right-half,x(ch.frequency))),py=Math.max(10,bottom-level*(bottom-top)-5);
-  c.textAlign='center';c.strokeStyle='#0b1421';c.lineWidth=3;c.strokeText(label,px,py,right-left);c.fillStyle=colors[i%colors.length];c.fillText(label,px,py,right-left);
+  c.textAlign='center';c.strokeStyle='#0b1421';c.lineWidth=3;c.strokeText(label,px,py,right-left);c.fillStyle=noVideo?'#ff6b78':colors[i%colors.length];c.fillText(label,px,py,right-left);
  }
 }
 new ResizeObserver(drawActivitySpectrum).observe(activityCanvas);
 window.addEventListener('pagehide',()=>{for(const v of views.values())disconnect(v);});poll();
-</script></body></html>)MONITOR";
+</script><script src="/assets/batc-chat.js"></script></body></html>)MONITOR";
