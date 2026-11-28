@@ -5,7 +5,7 @@
 #include <string>
 
 struct MultiCommand {
-    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, SaveCapturePosition, CalibrationPromptSeen, Shutdown, AutoStart, AutoStop, RecordSet, RecordOpen } action;
+    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, SaveCapturePosition, CalibrationPromptSeen, Shutdown, AutoStart, AutoStop, RecordSet, RecordOpen, LnbSet } action;
     int device = -1;
     unsigned id = 0;
     double gain = 30;
@@ -17,6 +17,7 @@ struct MultiCommand {
     std::string udpHost = "127.0.0.1";
     int udpPort = 19000;
     bool record = false;             // RecordSet: record the transport stream of every running channel to files
+    double lnbMhz = 9750;            // LnbSet: the LNB local oscillator used with the radio `device`
 };
 class MultiWeb {
 public:
@@ -29,6 +30,8 @@ public:
     bool pagesClosed(std::chrono::seconds wait) const;
     void setRadios(const std::vector<dect2::DeviceInfo>& radios, int selected, double gain = 30);
     void setMessage(const std::string& message);
+    // The LNB local oscillator (MHz) of each listed radio, in the order of setRadios
+    void setLnbs(const std::vector<double>& mhz);
     // A notice the page shows as a popup (a toast) once: something the user should know and that the status line is too small for
     // centred: a popup in the middle of the page that closes by itself when the capture is running (for "please wait"), else a toast
     void setNotice(const std::string& text, bool centred = false);

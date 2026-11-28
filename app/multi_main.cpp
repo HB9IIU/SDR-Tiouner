@@ -46,6 +46,8 @@ struct Settings {
     std::map<std::string,bool> calibrationPromptSeen;
     std::map<std::string,double> rxPositions; // preferred satellite centre MHz, keyed by radio identity
     std::map<std::string,double> manualGains;  // gain set by hand (dB), keyed by radio identity; a radio without an entry runs on automatic gain
+    std::map<std::string,double> lnbs;   // LNB local oscillator (MHz) keyed by radio identity; a radio without an entry uses lnb_mhz
+    double defaultLnbHz = 9750e6;        // lnb_mhz of the file (capture.lnbHz follows the radio in use)
     double legacyCorrection = 0;   // correction_hz of the file: for a radio that was never calibrated
     std::string lastRadio;         // the radio (as listed) of the last capture: selected again at the next start
     double gain = 30;
@@ -97,6 +99,12 @@ Settings load(const fs::path& path) {
             const double manual = number(trim(value.substr(split + 1)));
             if (manual < 0 || manual > 100) throw std::runtime_error("Invalid saved manual gain");
             settings.manualGains[trim(value.substr(0, split))] = manual;
+        } else if (key == "lnb") {   // lnb=<radio key>,<MHz>
+            const auto split = value.rfind(',');
+            if (split == std::string::npos) throw std::runtime_error("lnb=radio,MHz");
+            const double mhz = number(trim(value.substr(split + 1)));
+            if (mhz < 7500 || mhz > 10400) throw std::runtime_error("Invalid saved LNB frequency");
+            settings.lnbs[trim(value.substr(0, split))] = mhz;
         } else if (key == "radio") {
             settings.lastRadio = value;
         } else if (key == "channel") {
@@ -128,6 +136,7 @@ Settings load(const fs::path& path) {
         }
     }
     settings.legacyCorrection = settings.capture.correctionHz;
+    settings.defaultLnbHz = settings.capture.lnbHz;
     // Default for radios without an explicitly saved RX window position.
     settings.capture.centerIfHz = 10495.0e6 - settings.capture.lnbHz;
     // a settings file of the two-channel version: the slots up to the four of this version are added (stopped, at free places of the band)
@@ -141,7 +150,7 @@ void save(const fs::path& path, const Settings& settings) {
     std::ofstream out(path); out.precision(12);
     out << "# SDR-Tiouner settings. Frequencies are satellite MHz.\n"
         << "max_channels=" << settings.capture.maxChannels << "\nsample_rate=" << settings.capture.sampleRate
-        << "\ncenter_if_mhz=" << settings.capture.centerIfHz / 1e6 << "\nlnb_mhz=" << settings.capture.lnbHz / 1e6
+        << "\ncenter_if_mhz=" << settings.capture.centerIfHz / 1e6 << "\nlnb_mhz=" << settings.defaultLnbHz / 1e6
         << "\ncorrection_hz=" << settings.legacyCorrection << "\nfilter_mhz=" << settings.capture.filterHz / 1e6 << "\npluto_cs8=" << (settings.capture.cs8 ? 1 : 0) << "\ngain_db=" << settings.gain
         << "\nauto_gain=" << (settings.automaticGain ? 1 : 0) << "\nhttp_port=" << settings.port << "\nvideo_port_base=" << settings.videoBase
         << "\nrtsp_port_base=" << settings.rtspBase << "\nice_port_base=" << settings.iceBase
@@ -151,6 +160,7 @@ void save(const fs::path& path, const Settings& settings) {
     for (const auto& entry : settings.calibrationPromptSeen) if (entry.second) out << "calibration_prompt_seen=" << entry.first << '\n';
     for (const auto& position : settings.rxPositions) out << "rx_position=" << position.first << ',' << position.second << '\n';
     for (const auto& gain : settings.manualGains) out << "manual_gain=" << gain.first << ',' << gain.second << '\n';
+    for (const auto& lnb : settings.lnbs) out << "lnb=" << lnb.first << ',' << lnb.second << '\n';
     // the start list of the file stays as it is: at every start the channels come back on it, whatever was tuned while the program ran
     for (const auto& channel : settings.channels) out << "channel=" << channel.satelliteMhz << ',' << channel.symbolRate / 1000 << ',' << channel.standard << '\n';
     if (!out) throw std::runtime_error("Cannot save " + path.string());
@@ -177,6 +187,7 @@ struct CalibrationRun {
     int phase = 0;   // 0 idle, 1 waiting for the beacon to lock, 2 measuring
     unsigned id = 0;
     ChannelConfig saved;
+    double windowMhz = 0;   // where the RX window was (satellite MHz) when it had to be moved to the beacon, else 0
     std::chrono::steady_clock::time_point since;
     double sum = 0;
     int n = 0;
@@ -280,6 +291,15 @@ int main(int argc, char** argv) {
         web.setUdpSettings(settings.udpOutput, settings.udpHost, settings.udpBase);
         std::vector<DeviceInfo> radios;
         int selected = -1;
+        auto lnbFor = [&](const DeviceInfo& d) {   // Hz
+            const auto saved = settings.lnbs.find(radioKey(d));
+            return saved != settings.lnbs.end() ? saved->second * 1e6 : settings.defaultLnbHz;
+        };
+        auto publishLnbs = [&] {
+            std::vector<double> mhz;
+            for (const auto& d : radios) mhz.push_back(lnbFor(d) / 1e6);
+            web.setLnbs(mhz);
+        };
         auto refresh = [&] {
             std::string scanError; radios = listRadios(scanError); selected = -1;
             if (!iqFile.empty() && iqRate > 0) {
@@ -304,6 +324,7 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < radios.size(); ++i) if (radioLabel(radios[i]) == settings.lastRadio) selected = (int)i;
             // nothing chosen yet (only a radio too slow for the whole band, such as an RTL-SDR, is connected): it is still the one to offer
             if (selected < 0 && !radios.empty()) selected = 0;
+            publishLnbs();
             web.setRadios(radios, selected, settings.gain);
             if (!scanError.empty()) std::cerr << scanError << '\n';
         };
@@ -346,9 +367,9 @@ int main(int argc, char** argv) {
                     command.action = MultiCommand::RadioStart; command.device = selected; command.gain = settings.gain; autoAfterStart = true;
                 }
                 if (autoMonitor.enabled && command.action != MultiCommand::AutoStart && command.action != MultiCommand::AutoStop &&
-                    command.action != MultiCommand::CalibrationPromptSeen && command.action != MultiCommand::SaveCapturePosition && command.action != MultiCommand::GainSet && command.action != MultiCommand::UdpSet && command.action != MultiCommand::RecordSet && command.action != MultiCommand::RecordOpen) autoMonitor.stop(receiver);
+                    command.action != MultiCommand::CalibrationPromptSeen && command.action != MultiCommand::SaveCapturePosition && command.action != MultiCommand::GainSet && command.action != MultiCommand::UdpSet && command.action != MultiCommand::RecordSet && command.action != MultiCommand::RecordOpen && command.action != MultiCommand::LnbSet) autoMonitor.stop(receiver);
                 if (command.action == MultiCommand::AutoStart) {
-                    if (calibration.phase) error = "Wait for calibration to finish";
+                    if (calibration.phase) error = "Wait for the offset measurement to finish";
                     else autoMonitor.start(receiver);
                 }
                 else if (command.action == MultiCommand::AutoStop) autoMonitor.stop(receiver);
@@ -376,6 +397,9 @@ int main(int argc, char** argv) {
                                 settings.gain = tune.gainDb;
                             }
                             receiver.setGain(settings.automaticGain, settings.gain);
+                            // the LNB used with this radio (before anything that turns satellite frequencies into IF)
+                            settings.capture.lnbHz = lnbFor(radios[selected]);
+                            receiver.setLnb(settings.capture.lnbHz);
                             // the correction measured on this radio, or the one of the file for a radio never calibrated
                             const auto* known = findCalibration(settings, radioKey(radios[selected]));
                             receiver.setCorrection(known ? known->correctionHz : settings.legacyCorrection);
@@ -408,7 +432,7 @@ int main(int argc, char** argv) {
                                     if (i < stations.size()) { cfg.satelliteMhz = stations[i].mhz; cfg.symbolRate = stations[i].rate; }
                                     std::string ignored; receiver.configure(slots[i].id,cfg,ignored);
                                 }
-                                web.setNotice("RTL-SDR: two channel slots\nUse the RX window slider to explore the band.\nBoth stations must fit inside the same narrow window.\nDrag a channel marker to tune; the window centres on that channel.\nThe 1.5 MS/s beacon is not supported.");
+                                web.setNotice("RTL-SDR: narrow window\nYou see about 2.5 MHz of the band at a time.\nMove it with the RX window slider.\nDrag a channel marker to tune.\nTwo channels work only if both stations fit in the window.");
                             } else if (actualRate > 0 && actualRate < 3e6 && !slots.empty()) {
                                 // A very narrow radio (an RTL-SDR, 2.4 Msps): one channel. The window is put on channel 1, the others stay stopped
                                 // (a card's Start brings one back if it falls inside the window).
@@ -493,6 +517,24 @@ int main(int argc, char** argv) {
                     }
                     receiver.setGain(settings.automaticGain,settings.gain); persist();
                     web.setMessage(settings.automaticGain ? "Automatic gain enabled for the shared radio" : "Manual gain selected");
+                } else if (command.action == MultiCommand::LnbSet) {
+                    if (receiver.running()) error = "Stop receiving before changing the LNB frequency";
+                    else if (command.device < 0 || command.device >= (int)radios.size()) error = "Radio is no longer listed; refresh radios";
+                    else {
+                        const auto& d = radios[command.device];
+                        const auto key = radioKey(d);
+                        const bool changed = std::fabs(lnbFor(d) - command.lnbMhz * 1e6) > 0.5;
+                        if (std::fabs(command.lnbMhz * 1e6 - settings.defaultLnbHz) > 0.5) settings.lnbs[key] = command.lnbMhz;
+                        else settings.lnbs.erase(key);
+                        if (changed) {   // the measured correction belonged to the other LNB
+                            for (size_t i = settings.calibrations.size(); i-- > 0;)
+                                if (settings.calibrations[i].key == key) settings.calibrations.erase(settings.calibrations.begin() + i);
+                            settings.calibrationPromptSeen.erase(key);
+                        }
+                        publishLnbs(); persist();
+                        char text[96]; std::snprintf(text, sizeof text, "LNB frequency %.3f MHz saved for this radio", command.lnbMhz);
+                        web.setMessage(text);
+                    }
                 } else if (command.action == MultiCommand::CalibrationPromptSeen) {
                     if (command.device == selected && selected >= 0 && selected < (int)radios.size()) {
                         const auto key = radioKey(radios[selected]);
@@ -526,15 +568,24 @@ int main(int argc, char** argv) {
                 } else if (command.action == MultiCommand::Calibrate) {
                     const auto list = receiver.channels();
                     if (!receiver.running()) error = "Start receiving first";
-                    else if (selected >= 0 && selected < (int)radios.size() && radios[selected].board == "rtlsdr") error = "Beacon calibration is unavailable for RTL-SDR: the capture window is too narrow for the 1.5 MS/s beacon";
-                    else if (calibration.phase) error = "The calibration is already running";
-                    else if (list.empty()) error = "There is no channel to calibrate with";
+                    else if (calibration.phase) error = "The offset measurement is already running";
+                    else if (list.empty()) error = "There is no channel to measure with";
                     else {
                         calibration.id = list.front().id; calibration.saved = list.front().config; calibration.failure.clear();
-                        if (receiver.configure(calibration.id, ChannelConfig{10491.5, 1500000, 0, true}, error)) {
-                            calibration.phase = 1; calibration.since = std::chrono::steady_clock::now();
-                            web.setMessage("Calibrating on the beacon at 10491.500 MHz...");
+                        // The window goes to the beacon when the beacon does not fit in it (a narrow radio: always, centred on it), and
+                        // comes back afterwards.
+                        const auto& capture = receiver.config();
+                        const double rate = receiver.sampleRate(), lnb = capture.lnbHz, correction = capture.correctionHz;
+                        const double beaconIf = kBeaconMhz * 1e6 - lnb + correction;
+                        calibration.windowMhz = 0;
+                        if (rate < 3e6 || std::fabs(beaconIf - capture.centerIfHz) + kBeaconRate * 1.35 / 2 > rate * .49) {
+                            calibration.windowMhz = (capture.centerIfHz + lnb - correction) / 1e6;
+                            receiver.setCenterIf(rate < 3e6 ? beaconIf : receiver.alignTargetsMhz()[0] * 1e6 - lnb + correction);
                         }
+                        if (receiver.configure(calibration.id, ChannelConfig{kBeaconMhz, kBeaconRate, 0, true}, error)) {
+                            calibration.phase = 1; calibration.since = std::chrono::steady_clock::now();
+                            web.setMessage("Measuring the frequency offset on the beacon at 10491.500 MHz...");
+                        } else if (calibration.windowMhz > 0) receiver.setCenterIf(calibration.windowMhz * 1e6 - lnb + correction);
                     }
                 } else if (command.action == MultiCommand::UdpSet) {
                     settings.udpOutput = command.udpEnabled; settings.udpHost = command.udpHost; settings.udpBase = command.udpPort;
@@ -620,10 +671,10 @@ int main(int argc, char** argv) {
                 const double elapsed = std::chrono::duration<double>(now - calibration.since).count();
                 const bool locked = found && receiver.running() && tel.tsLock && age >= 0 && age < 2 && std::isfinite(tel.cfoHz);
                 bool done = false, ok = false; std::string why; double mean = 0;
-                if (!found || !receiver.running()) { done = true; why = "Capture stopped during the calibration."; }
+                if (!found || !receiver.running()) { done = true; why = "Capture stopped during the measurement."; }
                 else if (calibration.phase == 1) {
                     if (locked) { calibration.phase = 2; calibration.since = now; calibration.sum = 0; calibration.n = 0; calibration.seq = tel.seq; }
-                    else if (elapsed > 30) { done = true; why = "The beacon could not lock. Try moving the RX window to improve reception, then retry."; }
+                    else if (elapsed > 30) { done = true; why = "The beacon could not lock. Check the dish and the gain, then retry."; }
                 } else {
                     if (locked && tel.seq != calibration.seq) { calibration.seq = tel.seq; calibration.sum += tel.cfoHz; ++calibration.n; }
                     if (elapsed >= 5) {
@@ -648,9 +699,11 @@ int main(int argc, char** argv) {
                         for (auto& c : settings.calibrations) if (c.key == key) { c.correctionHz = corrected; c.when = (long long)std::time(nullptr); updated = true; }
                         if (!updated) settings.calibrations.push_back({key, corrected, (long long)std::time(nullptr)});
                         try { persist(); } catch (const std::exception& e) { std::cerr << e.what() << '\n'; }
-                        char text[160]; std::snprintf(text, sizeof text, "Calibrated on the beacon: correction %.1f kHz (moved by %+.1f kHz)", corrected / 1e3, mean / 1e3);
+                        char text[160]; std::snprintf(text, sizeof text, "Frequency offset %.1f kHz, measured on the beacon (moved by %+.1f kHz)", corrected / 1e3, mean / 1e3);
                         web.setMessage(text);
                     } else { calibration.failure = why; web.setMessage(why); }
+                    if (calibration.windowMhz > 0 && receiver.running())   // the RX window goes back, with the new correction
+                        receiver.setCenterIf(calibration.windowMhz * 1e6 - receiver.config().lnbHz + receiver.config().correctionHz);
                     receiver.configure(calibration.id, calibration.saved, ignored);   // the channel gets its own settings back
                     calibration.phase = 0;
                 }
@@ -664,7 +717,7 @@ int main(int argc, char** argv) {
                 else o << "{\"state\":\"none\"}";
                 bool prompt = false;
                 const bool eligible = receiver.running() && !calibration.phase && !known && selected >= 0 && selected < (int)radios.size() &&
-                    radios[selected].board != "rtlsdr" && !settings.calibrationPromptSeen[radioKey(radios[selected])];
+                    !settings.calibrationPromptSeen[radioKey(radios[selected])];
                 const ChannelStatus* beacon = nullptr;
                 const auto channels = receiver.channels();
                 if (eligible) for (const auto& channel : channels)

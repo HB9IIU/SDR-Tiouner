@@ -101,6 +101,10 @@ struct Channel {
           blocks.clear(); closeStreams(); }
         cv.notify_all();
     }
+    void setLnb(double hz) {
+        std::lock_guard<std::mutex> lock(mutex);
+        capture.lnbHz = hz; status.revision = ++revision;
+    }
     // A new centre of the shared capture: the channel's mixer is set up again for it
     void setCenter(double hz) {
         { std::lock_guard<std::mutex> lock(mutex);
@@ -154,6 +158,9 @@ struct Channel {
                     decimators.assign(stagesCount, dvbs::Halfband()); stages.assign(stagesCount + 1, {});
                     if (config.enabled) {
                         receiver.configure(outputRate); receiver.setSymbolRate(config.symbolRate);
+                        // A channel that only just fits a narrow capture (the 1.5 MS/s beacon on an RTL-SDR): the decoder is told roll-off
+                        // 0.25, else it takes 0.35 and rejects the carrier as too wide. Everything else: 0, found automatically.
+                        receiver.setRollOff(config.symbolRate > dvbsMaxSymbolRate(outputRate) ? 0.25 : 0.0);
                         receiver.setStandardHint(config.standard);
                     }
                     applied = wanted; appliedRate = rate; sequence = 0;
@@ -279,7 +286,7 @@ bool MultiReceiver::start(const DeviceInfo& device, TuneSettings tune, std::stri
     stop(); tune.centerHz = p_->config.centerIfHz; tune.sampleRate = p_->config.sampleRate;
     // A radio that cannot reach the full band (an RTL-SDR: 2.56 Msps at most, and above about 2.4 most dongles drop samples) is asked for what
     // it can do, instead of being refused: the capture is then narrower (see MultiReceiver::alignTargetsMhz)
-    if (device.maxRateHz > 0 && device.maxRateHz < tune.sampleRate) tune.sampleRate = std::min(device.maxRateHz, device.board == "rtlsdr" ? 2.4e6 : device.maxRateHz);
+    if (device.maxRateHz > 0 && device.maxRateHz < tune.sampleRate) tune.sampleRate = std::min(device.maxRateHz, device.board == "rtlsdr" ? 2.56e6 : device.maxRateHz);   // EXPERIMENT (was 2.4e6): can an RTL-SDR decode the beacon?
     tune.bandwidthMhz = 9; tune.basebandFilterHz = p_->config.filterHz > 0 ? p_->config.filterHz : 8e6;
     if (p_->config.cs8) tune.radio["iqformat"] = "cs8";
     tune.radio["linklimit"] = "1";   // a radio whose link cannot carry the rate runs at the highest it can (PlutoSDR); the capture is then narrower
@@ -421,6 +428,12 @@ std::array<double,3> MultiReceiver::alignTargetsMhz() const {
     const double left = 10491.5 + (usable - 1.5 * 1.35 / 2) - 0.02;
     const double right = std::max(10500.0 - half, 10499.4 - (usable - 0.333 * 1.35 / 2) + 0.02);
     return {std::min(left, 10495.0), 10495.0, std::max(right, 10495.0)};
+}
+void MultiReceiver::setLnb(double hz) {
+    if (!std::isfinite(hz) || hz <= 0) return;
+    std::lock_guard<std::mutex> lock(p_->mutex);
+    p_->config.lnbHz = hz;
+    for (auto& channel : p_->pool) channel->setLnb(hz);
 }
 bool MultiReceiver::setCenterIf(double hz) {
     if (!std::isfinite(hz) || hz < 100e6 || hz > 3e9) return false;

@@ -65,6 +65,8 @@ public:
     const MultiConfig& config() const;
     // The frequency correction (Hz, IF side): what the LNB and the radio are off by. Applies to the running channels at once.
     void setCorrection(double hz);
+    // The LNB's local oscillator (Hz). It differs per radio: set before a radio is started, followed by setCenterIf().
+    void setLnb(double hz);
     // Moves the shared capture (the radio's centre, as IF Hz) while it runs: the channels keep their satellite frequencies
     bool setCenterIf(double hz);
     // The three capture positions as the real satellite frequency (MHz) of the window's centre: left, centre, right. For a window as wide as the

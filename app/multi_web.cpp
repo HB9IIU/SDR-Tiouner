@@ -115,6 +115,7 @@ struct MultiWeb::Impl {
     std::vector<sock_t> active;
     std::deque<MultiCommand> commands;
     std::vector<DeviceInfo> radios;
+    std::vector<double> lnbs;   // MHz, one per radio
     std::map<unsigned, std::string> publishers, udpOutputs;
     bool udpEnabled = true; std::string udpHost = "127.0.0.1"; int udpBase = 19000;
     std::string recording = "{\"on\":false}", update = "{\"available\":false}";
@@ -183,7 +184,7 @@ struct MultiWeb::Impl {
               << ",\"gainMax\":" << gainState.maximum << ",\"overloadEvents\":" << gainState.overloads
               << ",\"gainStatus\":\"" << escape(gainState.status) << "\",\"gainDetail\":\"" << escape(gainState.detail) << "\",\"noticeSeq\":" << noticeSeq << ",\"noticeCentred\":" << (noticeCentred ? "true" : "false") << ",\"notice\":\"" << escape(notice) << "\",\"message\":\"" << escape(message)
               << "\",\"udpEnabled\":" << (udpEnabled ? "true" : "false") << ",\"udpHost\":\"" << escape(udpHost) << "\",\"udpBase\":" << udpBase << ",\"correctionHz\":" << config.correctionHz << ",\"calibration\":" << calibration << ",\"load\":" << load << ",\"recording\":" << recording << ",\"update\":" << update <<",\"radios\":[";
-          for (size_t i = 0; i < radios.size(); ++i) out << (i ? "," : "") << "{\"id\":" << i << ",\"name\":\"" << escape(radios[i].name) << "\"}";
+          for (size_t i = 0; i < radios.size(); ++i) out << (i ? "," : "") << "{\"id\":" << i << ",\"name\":\"" << escape(radios[i].name) << "\",\"lnb\":" << (i < lnbs.size() ? lnbs[i] : 9750.0) << "}";
           out << "]}"; }
         return out.str();
     }
@@ -257,6 +258,14 @@ struct MultiWeb::Impl {
                 double gain = number("gain");
                 if (!std::isfinite(gain) || gain < 0 || gain > 100) { reply(400, "text/plain", "Gain must be from 0 to 100 dB"); return; }
                 command.action = MultiCommand::RadioStart; command.device = (int)device; command.gain = gain;
+            } else if (path == "/api/lnb") {
+                const double device = number("device"), mhz = number("mhz");
+                { std::lock_guard<std::mutex> lock(mutex);
+                  if (!std::isfinite(device) || device != std::floor(device) || device < 0 || device >= (double)radios.size()) { reply(400, "text/plain", "Select a listed radio"); return; } }
+                if (receiver.running()) { reply(409, "text/plain", "Stop receiving before changing the LNB frequency"); return; }
+                // below the signal only (an oscillator above 10.5 GHz would mirror the band)
+                if (!std::isfinite(mhz) || mhz < 7500 || mhz > 10400) { reply(400, "text/plain", "LNB frequency must be from 7500 to 10400 MHz"); return; }
+                command.action = MultiCommand::LnbSet; command.device = (int)device; command.lnbMhz = mhz;
             } else if (path == "/api/calibrate/prompt-seen") {
                 const double device = number("device");
                 if (!std::isfinite(device) || device != std::floor(device) || device < 0) { reply(400, "text/plain", "Invalid radio"); return; }
@@ -306,7 +315,7 @@ struct MultiWeb::Impl {
                 if (!std::isfinite(port) || port != std::floor(port) || port < 1024 || port > 65000 || (enabled != 0 && enabled != 1)) { reply(400, "text/plain", "Invalid port (1024-65000)"); return; }
                 command.action = MultiCommand::UdpSet; command.udpHost = host; command.udpPort = (int)port; command.udpEnabled = enabled == 1;
             } else if (path == "/api/calibrate") {
-                if (!receiver.running()) { reply(409, "text/plain", "Start receiving first: the calibration needs the beacon"); return; }
+                if (!receiver.running()) { reply(409, "text/plain", "Start receiving first: the measurement needs the beacon"); return; }
                 command.action = MultiCommand::Calibrate;
             } else if (path == "/api/record/open") command.action = MultiCommand::RecordOpen;   // shows the recordings folder on this PC
             else if (path == "/api/record") {
@@ -420,6 +429,7 @@ bool MultiWeb::takeCommand(MultiCommand& command) {
     command = p_->commands.front(); p_->commands.pop_front(); return true;
 }
 void MultiWeb::setRadios(const std::vector<DeviceInfo>& radios, int selected, double gain) { std::lock_guard<std::mutex> lock(p_->mutex); p_->radios = radios; p_->selected = selected; p_->radiosScanned = true; p_->gain = gain; }
+void MultiWeb::setLnbs(const std::vector<double>& mhz) { std::lock_guard<std::mutex> lock(p_->mutex); p_->lnbs = mhz; }
 void MultiWeb::setMessage(const std::string& message) { std::lock_guard<std::mutex> lock(p_->mutex); p_->message = message; }
 void MultiWeb::setNotice(const std::string& text, bool centred) { std::lock_guard<std::mutex> lock(p_->mutex); p_->notice = text; p_->noticeCentred = centred; ++p_->noticeSeq; }
 void MultiWeb::setPublisher(unsigned id, const std::string& status) { std::lock_guard<std::mutex> lock(p_->mutex); p_->publishers[id] = status; }

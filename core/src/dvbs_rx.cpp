@@ -216,7 +216,9 @@ struct DvbsReceiver::Impl {
                 rs = rc;
             }
         }
-        if (!carrier || rs < dvbsMinAutoSymbolRate(fs) * (manual > 0 ? 0.0 : 1.0) || rs > dvbsMaxSymbolRate(fs, 0.35) * 1.02) {
+        // a roll-off that was given counts here too (as in DATVision): else the 1.5 MS/s beacon is "too wide" for an RTL-SDR and never tried
+        const double searchRoll = rollHint.load() > 0 ? rollHint.load() : 0.35;
+        if (!carrier || rs < dvbsMinAutoSymbolRate(fs) * (manual > 0 ? 0.0 : 1.0) || rs > dvbsMaxSymbolRate(fs, searchRoll) * 1.02) {
             spec.reset();
             searchTries++;
             return;
