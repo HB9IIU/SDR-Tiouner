@@ -121,6 +121,7 @@ struct MultiWeb::Impl {
     std::map<unsigned, std::string> publishers, udpOutputs;
     bool udpEnabled = true; std::string udpHost = "127.0.0.1"; int udpBase = 19000;
     std::string recording = "{\"on\":false}", update = "{\"available\":false}";
+    std::string ignored = "[]";
     std::string calibration = "{\"state\":\"none\"}", load = "{}", autoMonitor = "{\"enabled\":false,\"message\":\"Stopped\",\"cards\":[],\"candidates\":[]}";
     int selected = -1; bool radiosScanned = false;   // false until the first scan of the radios has finished
     double gain = 30;
@@ -184,6 +185,7 @@ struct MultiWeb::Impl {
         out << ",\"batcConnected\":" << (batc.isConnected() ? "true" : "false");
         { std::lock_guard<std::mutex> lock(mutex);
           out << ",\"autoMonitor\":" << autoMonitor;
+          out << ",\"ignored\":" << ignored;
           out << ",\"radiosScanned\":" << (radiosScanned ? "true" : "false") << ",\"selectedRadio\":" << selected << ",\"gain\":" << gainState.gain << ",\"autoGain\":" << (gainState.automatic ? "true" : "false")
               << ",\"gainAvailable\":" << (gainState.available ? "true" : "false") << ",\"gainMin\":" << gainState.minimum
               << ",\"gainMax\":" << gainState.maximum << ",\"overloadEvents\":" << gainState.overloads
@@ -286,6 +288,10 @@ struct MultiWeb::Impl {
                 const double ratio = number("ratio");
                 if (!std::isfinite(ratio) || ratio < 0.15 || ratio > 0.95) { reply(400, "text/plain", "Decode level is outside the range"); return; }
                 command.action = MultiCommand::DecodeSet; command.decodeRatio = ratio;
+            } else if (path == "/api/ignore") {
+                const double mhz = number("frequency"), ignore = number("ignore");
+                if (!std::isfinite(mhz) || mhz < 10490.5 || mhz > 10499.5 || (ignore != 0 && ignore != 1)) { reply(400, "text/plain", "Invalid station"); return; }
+                command.action = MultiCommand::IgnoreSet; command.centreMhz = mhz; command.ignore = ignore == 1;
             } else if (path == "/api/capture/align") {
                 const auto mode = number("mode");
                 if (mode != 0 && mode != 1 && mode != 2) { reply(400, "text/plain", "Align must be left, centre or right"); return; }
@@ -445,6 +451,7 @@ void MultiWeb::setLoad(const std::string& json) { std::lock_guard<std::mutex> lo
 void MultiWeb::setCalibration(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->calibration = json; }
 void MultiWeb::setUdpSettings(bool enabled, const std::string& host, int basePort) { std::lock_guard<std::mutex> lock(p_->mutex); p_->udpEnabled = enabled; p_->udpHost = host; p_->udpBase = basePort; }
 std::vector<uint16_t> MultiWeb::batcFrame() const { return p_->batc.latest(); }
+void MultiWeb::setIgnored(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->ignored=json; }
 void MultiWeb::setAutoMonitor(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->autoMonitor=json; }
 void MultiWeb::setRecording(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->recording = json; }
 void MultiWeb::setUpdate(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->update = json; }

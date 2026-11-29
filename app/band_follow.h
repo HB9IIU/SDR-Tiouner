@@ -6,6 +6,8 @@
 // Called only by the receiver control loop, like the Auto Monitor.
 class BandFollower {
     struct Track { double mhz = 0, lastSeen = 0; };
+    struct Ignored { double mhz = 0, rate = 0, lastSeen = 0; };
+    std::vector<Ignored> ignored;                      // transmissions the user unticked: no channel until they end
     std::map<unsigned, Track> tracks;                  // the running channels, by id
     std::vector<std::pair<double, int>> seen;          // (MHz, how many looks in a row) of the transmissions
     double nextTick = 0;
@@ -15,7 +17,28 @@ public:
     static constexpr int kLooksToBelieve = 3;          // one look a second: noise does not become a channel
 
     double ratio = kMinBeaconRatio;                    // the decode level, as a part of the beacon's height
-    void reset() { tracks.clear(); seen.clear(); nextTick = 0; }
+    void reset() { tracks.clear(); seen.clear(); ignored.clear(); nextTick = 0; }
+
+    // Unticked on the page: the channel on this frequency is released and none is made until the transmission has ended.
+    // Ticked again: the next look makes a channel for it.
+    void ignore(dect2::MultiReceiver& receiver, double mhz, bool on, double now) {
+        for (size_t i = ignored.size(); i-- > 0;) if (std::abs(ignored[i].mhz - mhz) < .04) ignored.erase(ignored.begin() + i);
+        if (!on) return;
+        double rate = 0;
+        for (const auto& ch : receiver.channels()) {
+            if (!ch.config.enabled || std::abs(ch.config.satelliteMhz - mhz) >= .04) continue;
+            rate = ch.config.symbolRate; mhz = ch.config.satelliteMhz;
+            auto off = ch.config; off.enabled = false; std::string error;
+            receiver.configure(ch.id, off, error);
+            tracks.erase(ch.id);
+        }
+        ignored.push_back({mhz, rate, now});
+    }
+    std::string ignoredJson() const {
+        std::ostringstream out; out.precision(12); out << '[';
+        for (size_t i = 0; i < ignored.size(); ++i) out << (i ? "," : "") << "{\"mhz\":" << ignored[i].mhz << ",\"sr\":" << ignored[i].rate / 1000 << '}';
+        out << ']'; return out.str();
+    }
 
     // The user moved the decode level: the channels whose transmission is now below it are released at once, locked or not.
     void setRatio(dect2::MultiReceiver& receiver, const std::vector<uint16_t>& fft, double value) {
@@ -42,7 +65,7 @@ public:
         if (!receiver.running()) { reset(); return; }
         const auto stations = stationsOnAir(fft, ratio);
         // Without the BATC spectrum, or without the beacon in it as the reference, nothing is added and nothing is taken away.
-        if (stations.empty()) { for (auto& t : tracks) t.second.lastSeen = now; seen.clear(); return; }
+        if (stations.empty()) { for (auto& t : tracks) t.second.lastSeen = now; for (auto& i : ignored) i.lastSeen = now; seen.clear(); return; }
 
         std::vector<std::pair<double, int>> looks;
         for (const auto& s : stations) {
@@ -51,6 +74,13 @@ public:
             looks.push_back({s.mhz, count});
         }
         seen = looks;
+
+        // an ignored transmission is forgotten once it has been gone as long as a channel would take to go
+        const auto everything = stationsOnAir(fft, 0);
+        for (size_t i = ignored.size(); i-- > 0;) {
+            for (const auto& s : everything) if (std::abs(s.mhz - ignored[i].mhz) < std::max(.04, ignored[i].rate / 2e6)) ignored[i].lastSeen = now;
+            if (now - ignored[i].lastSeen >= kGoneSeconds) ignored.erase(ignored.begin() + i);
+        }
 
         for (const auto& ch : receiver.channels()) {
             if (!ch.config.enabled) { tracks.erase(ch.id); continue; }
@@ -75,6 +105,7 @@ public:
                 if (!ch.config.enabled) { if (!free) free = ch.id; continue; }
                 if (std::abs(s.mhz - ch.config.satelliteMhz) < std::max(.04, (s.rate + ch.config.symbolRate) * .35 / 1e6)) received = true;
             }
+            for (const auto& i : ignored) if (std::abs(s.mhz - i.mhz) < std::max(.04, (s.rate + i.rate) * .35 / 1e6)) received = true;
             if (received) continue;
             if (!free) free = receiver.create({kBeaconMhz, kBeaconRate, 0, false});
             if (!free) break;                            // all channels are in use

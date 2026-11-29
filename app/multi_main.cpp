@@ -516,6 +516,9 @@ int main(int argc, char** argv) {
                     if (receiver.running() && !autoMonitor.enabled && !calibration.phase) follower.setRatio(receiver, web.batcFrame(), settings.decodeLevel);
                     else follower.ratio = settings.decodeLevel;
                     web.setDecodeRatio(settings.decodeLevel); persist();
+                } else if (command.action == MultiCommand::IgnoreSet) {
+                    if (receiver.running()) follower.ignore(receiver, command.centreMhz, command.ignore, std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+                    web.setIgnored(follower.ignoredJson());
                 } else if (command.action == MultiCommand::UdpSet) {
                     settings.udpOutput = command.udpEnabled; settings.udpHost = command.udpHost; settings.udpBase = command.udpPort;
                     udpOutputs.stopAll();   // the senders start again, to the new address, on the next pass
@@ -558,6 +561,8 @@ int main(int argc, char** argv) {
             if (!demo && !autoMonitor.enabled && !calibration.phase)
                 follower.tick(receiver, web.batcFrame(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
             web.setAutoMonitor(autoMonitor.json());
+            if (!receiver.running()) follower.reset();
+            web.setIgnored(follower.ignoredJson());
             for (const auto& channel : receiver.channels()) {
                 auto& publisher = publishers[channel.id];
                 if (!publisher) publisher = std::make_unique<Publisher>();

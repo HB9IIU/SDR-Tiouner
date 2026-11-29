@@ -155,6 +155,13 @@ int main() {
         follower.reset();follower.setRatio(rx2,gone,.4);
         follower.tick(rx2,gone,60);follower.tick(rx2,gone,61);follower.tick(rx2,gone,62);CHECK(enabledChannels(rx2)==3);
         follower.setRatio(rx2,gone,.6);CHECK(enabledChannels(rx2)==2);                         // raised: what is below it goes at once
+        follower.reset();
+        follower.ignore(rx2,10496.5,true,70);CHECK(enabledChannels(rx2)==1);                  // unticked: released
+        follower.tick(rx2,gone,71);follower.tick(rx2,gone,72);follower.tick(rx2,gone,73);CHECK(enabledChannels(rx2)==1);   // and not taken again
+        follower.ignore(rx2,10496.5,false,74);follower.tick(rx2,gone,75);CHECK(enabledChannels(rx2)==2);   // ticked again
+        follower.ignore(rx2,10496.5,true,76);
+        auto quiet=gone;for(int i=0;i<(int)quiet.size();++i)if(std::abs(10490.5+i*9.0/(quiet.size()-1)-10496.5)<.4)quiet[i]=10000;
+        follower.tick(rx2,quiet,77);follower.tick(rx2,quiet,95);CHECK(follower.ignoredJson()=="[]");   // the transmission ended: forgotten
         rx2.stop();
     }
     puts("PASS: carrier detection, beacon card, scan above beacon, on-demand cards, lost cards, cooldown, stopping without retuning, band following");

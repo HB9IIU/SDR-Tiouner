@@ -5,13 +5,14 @@
 #include <string>
 
 struct MultiCommand {
-    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, CalibrationPromptSeen, Shutdown, AutoStart, AutoStop, RecordSet, RecordOpen, LnbSet, DecodeSet } action;
+    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, CalibrationPromptSeen, Shutdown, AutoStart, AutoStop, RecordSet, RecordOpen, LnbSet, DecodeSet, IgnoreSet } action;
     int device = -1;
     unsigned id = 0;
     double gain = 30;
     bool automaticGain = true;
     dect2::ChannelConfig channel;
-    double centreMhz = 10495;         // PositionCapture: satellite centre of the RX window
+    double centreMhz = 10495;         // PositionCapture: satellite centre of the RX window; IgnoreSet: the frequency of the station
+    bool ignore = true;              // IgnoreSet: false takes the station up again
     int align = 1;                   // AlignCapture: 0 left, 1 centre, 2 right
     bool udpEnabled = true;          // UdpSet: where the untouched TS of every running channel goes
     std::string udpHost = "127.0.0.1";
@@ -46,6 +47,8 @@ public:
     std::vector<uint16_t> batcFrame() const;
     void setDecodeRatio(double ratio);
     void setAutoMonitor(const std::string& json);
+    // The ignored transmissions as a JSON array ("ignored" in the state)
+    void setIgnored(const std::string& json);
     // The recording as a JSON object, passed through to the page ("recording" in the state)
     void setRecording(const std::string& json);
     // Whether a newer release is out, as a JSON object, passed through to the page (the update entry of the state)
