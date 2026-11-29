@@ -5,7 +5,7 @@
 #include <string>
 
 struct MultiCommand {
-    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, CalibrationPromptSeen, Shutdown, AutoStart, AutoStop, RecordSet, RecordOpen, LnbSet } action;
+    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, CalibrationPromptSeen, Shutdown, AutoStart, AutoStop, RecordSet, RecordOpen, LnbSet, DecodeSet } action;
     int device = -1;
     unsigned id = 0;
     double gain = 30;
@@ -18,6 +18,7 @@ struct MultiCommand {
     int udpPort = 19000;
     bool record = false;             // RecordSet: record the transport stream of every running channel to files
     double lnbMhz = 9750;            // LnbSet: the LNB local oscillator used with the radio `device`
+    double decodeRatio = 0.6;        // DecodeSet: the part of the beacon's height a station needs to get a channel
 };
 class MultiWeb {
 public:
@@ -43,6 +44,7 @@ public:
     // The load of this program on the PC (see multi_load.h) as a JSON object, passed through to the page ("load" in the state)
     void setLoad(const std::string& json);   // shown on the page, which edits them with /api/udp   // "" = no UDP stream for the channel right now
     std::vector<uint16_t> batcFrame() const;
+    void setDecodeRatio(double ratio);
     void setAutoMonitor(const std::string& json);
     // The recording as a JSON object, passed through to the page ("recording" in the state)
     void setRecording(const std::string& json);

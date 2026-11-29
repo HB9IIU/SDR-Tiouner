@@ -8,7 +8,8 @@
 
 // Called only by the receiver control loop. No browser connection owns this state.
 struct AutoCandidate { double mhz, rate, strength; };
-inline std::vector<AutoCandidate> detectAutoCarriers(const std::vector<uint16_t>& fft) {
+// floorOut: the common noise floor the strengths are counted from
+inline std::vector<AutoCandidate> detectAutoCarriers(const std::vector<uint16_t>& fft, double* floorOut = nullptr) {
     if (fft.size() < 32) return {};
     std::vector<double> smooth(fft.size());
     for (size_t i=0;i<fft.size();++i) {
@@ -61,6 +62,7 @@ inline std::vector<AutoCandidate> detectAutoCarriers(const std::vector<uint16_t>
         auto levels=floorAt;auto nth=levels.begin()+levels.size()/10;
         std::nth_element(levels.begin(),nth,levels.end());commonFloor=*nth;
     }
+    if(floorOut)*floorOut=commonFloor;
     const double rates[]={25000,33000,50000,66000,125000,250000,333000,500000,1000000,1500000,2000000};
     std::vector<AutoCandidate> result;
     for(size_t i=0;i<smooth.size();) {
@@ -86,7 +88,8 @@ inline constexpr double kBeaconMhz = 10491.5, kBeaconRate = 1500000, kScanFromMh
 
 // The transmissions in one BATC frame for the receiver page: the beacon and the stations above it, in order of frequency. Empty without
 // the beacon in the frame, which is the reference.
-inline std::vector<AutoCandidate> stationsOnAir(const std::vector<uint16_t>& fft) {
+// ratio: how much of the beacon's height a station needs (the decode level the user may move)
+inline std::vector<AutoCandidate> stationsOnAir(const std::vector<uint16_t>& fft, double ratio = kMinBeaconRatio) {
     const auto found = detectAutoCarriers(fft);
     double beacon = 0;
     for (const auto& c : found) if (std::abs(c.mhz - kBeaconMhz) < .01 && c.rate == kBeaconRate) beacon = c.strength;
@@ -94,9 +97,19 @@ inline std::vector<AutoCandidate> stationsOnAir(const std::vector<uint16_t>& fft
     if (beacon <= 0) return stations;
     stations.push_back({kBeaconMhz, kBeaconRate, beacon});
     for (const auto& c : found)
-        if (c.mhz >= kScanFromMhz && c.mhz <= kScanToMhz && c.strength >= kMinBeaconRatio * beacon) stations.push_back(c);
+        if (c.mhz >= kScanFromMhz && c.mhz <= kScanToMhz && c.strength >= ratio * beacon) stations.push_back(c);
     std::sort(stations.begin(), stations.end(), [](const AutoCandidate& a, const AutoCandidate& b) { return a.mhz < b.mhz; });
     return stations;
+}
+
+// The level, in BATC frame units, that a station must reach to get a channel; 0 without the beacon. For the line on the page.
+inline double stationThreshold(const std::vector<uint16_t>& fft, double ratio, double* floorOut) {
+    double floor = 0;
+    const auto found = detectAutoCarriers(fft, &floor);
+    if (floorOut) *floorOut = floor;
+    for (const auto& c : found)
+        if (std::abs(c.mhz - kBeaconMhz) < .01 && c.rate == kBeaconRate) return floor + ratio * c.strength;
+    return 0;
 }
 
 // The Auto Monitor operator: the first card is the beacon; the band above it is scanned continuously and every

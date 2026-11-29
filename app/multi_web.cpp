@@ -1,4 +1,5 @@
 #include "version.h"
+#include "auto_monitor.h"
 #include "service_label.h"
 #include "multi_web.h"
 #include "multi_web_page.h"
@@ -115,7 +116,8 @@ struct MultiWeb::Impl {
     std::vector<sock_t> active;
     std::deque<MultiCommand> commands;
     std::vector<DeviceInfo> radios;
-    std::vector<double> lnbs;   // MHz, one per radio
+    std::vector<double> lnbs;
+    std::atomic<double> decodeRatio{kMinBeaconRatio};   // MHz, one per radio
     std::map<unsigned, std::string> publishers, udpOutputs;
     bool udpEnabled = true; std::string udpHost = "127.0.0.1"; int udpBase = 19000;
     std::string recording = "{\"on\":false}", update = "{\"available\":false}";
@@ -176,7 +178,10 @@ struct MultiWeb::Impl {
         out << "],\"batcSpectrum\":[";
         const auto batcFrame = batc.latest();
         for (size_t i = 0; i < batcFrame.size(); ++i) { if (i) out << ','; out << batcFrame[i]; }
-        out << "],\"batcConnected\":" << (batc.isConnected() ? "true" : "false");
+        double batcFloor = 0; const double ratio = decodeRatio;
+        out << "],\"batcThreshold\":" << std::llround(stationThreshold(batcFrame, ratio, &batcFloor));
+        out << ",\"batcFloor\":" << std::llround(batcFloor) << ",\"decodeRatio\":" << ratio;
+        out << ",\"batcConnected\":" << (batc.isConnected() ? "true" : "false");
         { std::lock_guard<std::mutex> lock(mutex);
           out << ",\"autoMonitor\":" << autoMonitor;
           out << ",\"radiosScanned\":" << (radiosScanned ? "true" : "false") << ",\"selectedRadio\":" << selected << ",\"gain\":" << gainState.gain << ",\"autoGain\":" << (gainState.automatic ? "true" : "false")
@@ -277,6 +282,10 @@ struct MultiWeb::Impl {
                 const double lo = std::min(targets[0], targets[2]), hi = std::max(targets[0], targets[2]);
                 if (!std::isfinite(centre) || centre < lo - 0.000001 || centre > hi + 0.000001) { reply(400, "text/plain", "RX window centre is outside the available range"); return; }
                 command.action = MultiCommand::PositionCapture; command.centreMhz = centre;
+            } else if (path == "/api/decode-level") {
+                const double ratio = number("ratio");
+                if (!std::isfinite(ratio) || ratio < 0.15 || ratio > 0.95) { reply(400, "text/plain", "Decode level is outside the range"); return; }
+                command.action = MultiCommand::DecodeSet; command.decodeRatio = ratio;
             } else if (path == "/api/capture/align") {
                 const auto mode = number("mode");
                 if (mode != 0 && mode != 1 && mode != 2) { reply(400, "text/plain", "Align must be left, centre or right"); return; }
@@ -426,6 +435,7 @@ bool MultiWeb::takeCommand(MultiCommand& command) {
     command = p_->commands.front(); p_->commands.pop_front(); return true;
 }
 void MultiWeb::setRadios(const std::vector<DeviceInfo>& radios, int selected, double gain) { std::lock_guard<std::mutex> lock(p_->mutex); p_->radios = radios; p_->selected = selected; p_->radiosScanned = true; p_->gain = gain; }
+void MultiWeb::setDecodeRatio(double ratio) { p_->decodeRatio = ratio; }
 void MultiWeb::setLnbs(const std::vector<double>& mhz) { std::lock_guard<std::mutex> lock(p_->mutex); p_->lnbs = mhz; }
 void MultiWeb::setMessage(const std::string& message) { std::lock_guard<std::mutex> lock(p_->mutex); p_->message = message; }
 void MultiWeb::setNotice(const std::string& text, bool centred) { std::lock_guard<std::mutex> lock(p_->mutex); p_->notice = text; p_->noticeCentred = centred; ++p_->noticeSeq; }

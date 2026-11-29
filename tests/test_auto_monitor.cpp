@@ -151,6 +151,10 @@ int main() {
         follower.tick(rx2,gone,4);follower.tick(rx2,gone,17);CHECK(enabledChannels(rx2)==3);  // missing for less than 15 s
         follower.tick(rx2,{},40);CHECK(enabledChannels(rx2)==3);                              // no BATC spectrum: nothing changes
         follower.tick(rx2,gone,56);CHECK(enabledChannels(rx2)==2);                            // gone for 15 s: released
+        CHECK(stationsOnAir(gone,.4).size()==3);                                               // a lower decode level takes the weak one too
+        follower.reset();follower.setRatio(rx2,gone,.4);
+        follower.tick(rx2,gone,60);follower.tick(rx2,gone,61);follower.tick(rx2,gone,62);CHECK(enabledChannels(rx2)==3);
+        follower.setRatio(rx2,gone,.6);CHECK(enabledChannels(rx2)==2);                         // raised: what is below it goes at once
         rx2.stop();
     }
     puts("PASS: carrier detection, beacon card, scan above beacon, on-demand cards, lost cards, cooldown, stopping without retuning, band following");

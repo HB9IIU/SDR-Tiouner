@@ -53,6 +53,7 @@ struct Settings {
     std::string lastRadio;         // the radio (as listed) of the last capture: selected again at the next start
     double gain = 30;
     bool automaticGain = true;
+    double decodeLevel = kMinBeaconRatio;   // decode_level of the file: moved with the slider on the BATC spectrum
     std::vector<ChannelConfig> channels{{10491.5,1500000,0,false},{10492.75,500000,0,false},{10493.5,333000,0,false},{10494.0,333000,0,false}};
 };
 // Shows a folder to the user: on Windows by starting Explorer on it (ShellExecute "open" on a folder does nothing without COM, a program does not need it)
@@ -125,6 +126,7 @@ Settings load(const fs::path& path) {
             else if (key == "filter_mhz") { if (v < 0 || v > 56) throw std::runtime_error("Invalid filter_mhz"); settings.capture.filterHz = v * 1e6; }
             else if (key == "pluto_cs8") settings.capture.cs8 = integer(0,1) != 0;
             else if (key == "auto_gain") settings.automaticGain = integer(0,1) != 0;
+            else if (key == "decode_level") { if (v < 0.15 || v > 0.95) throw std::runtime_error("Invalid decode_level"); settings.decodeLevel = v; }
             else if (key == "gain_db") { if (v < 0 || v > 100) throw std::runtime_error("Invalid gain_db"); settings.gain = v; }
             else if (key == "http_port") settings.port = integer(1024,65000);
             else if (key == "video_port_base") settings.videoBase = integer(1024,65000);
@@ -157,6 +159,7 @@ void save(const fs::path& path, const Settings& settings) {
         << "\nauto_gain=" << (settings.automaticGain ? 1 : 0) << "\nhttp_port=" << settings.port << "\nvideo_port_base=" << settings.videoBase
         << "\nrtsp_port_base=" << settings.rtspBase << "\nice_port_base=" << settings.iceBase
         << "\ncheck_updates=" << (settings.checkUpdates ? 1 : 0) << "\nudp_output=" << (settings.udpOutput ? 1 : 0) << "\nudp_host=" << settings.udpHost << "\nudp_port_base=" << settings.udpBase << '\n';
+    if (settings.decodeLevel != kMinBeaconRatio) out << "decode_level=" << settings.decodeLevel << '\n';
     if (!settings.lastRadio.empty()) out << "radio=" << settings.lastRadio << '\n';
     for (const auto& c : settings.calibrations) out << "calibration=" << c.key << ',' << c.correctionHz << ',' << c.when << '\n';
     for (const auto& entry : settings.calibrationPromptSeen) if (entry.second) out << "calibration_prompt_seen=" << entry.first << '\n';
@@ -345,6 +348,7 @@ int main(int argc, char** argv) {
         auto nextLoad = std::chrono::steady_clock::now();
         unsigned loadSeq = 0;
         BandFollower follower;   // the receiver page's channels: the beacon and every transmission on the air
+        follower.ratio = settings.decodeLevel; web.setDecodeRatio(settings.decodeLevel);
         while (!quit) {
             // The page was closed and none came back (a reload or a change of page takes a second or so): quit, also while recording
             if (web.pagesClosed(std::chrono::seconds(15))) { std::cout << "The page was closed: SDR-Tiouner is quitting." << std::endl; break; }
@@ -506,6 +510,12 @@ int main(int argc, char** argv) {
                             web.setMessage("Measuring the frequency offset on the beacon at 10491.500 MHz...");
                         } else if (calibration.windowMhz > 0) receiver.setCenterIf(calibration.windowMhz * 1e6 - lnb + correction);
                     }
+                } else if (command.action == MultiCommand::DecodeSet) {
+                    settings.decodeLevel = command.decodeRatio;
+                    // only the receiver page's own channels follow it; the Auto Monitor and the offset measurement keep theirs
+                    if (receiver.running() && !autoMonitor.enabled && !calibration.phase) follower.setRatio(receiver, web.batcFrame(), settings.decodeLevel);
+                    else follower.ratio = settings.decodeLevel;
+                    web.setDecodeRatio(settings.decodeLevel); persist();
                 } else if (command.action == MultiCommand::UdpSet) {
                     settings.udpOutput = command.udpEnabled; settings.udpHost = command.udpHost; settings.udpBase = command.udpPort;
                     udpOutputs.stopAll();   // the senders start again, to the new address, on the next pass
