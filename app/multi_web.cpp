@@ -3,7 +3,6 @@
 #include "service_label.h"
 #include "multi_web.h"
 #include "multi_web_page.h"
-#include "auto_monitor_page.h"
 #include "playback_page.h"
 #include "magic_eye.h"
 #include "multi_bootstrap_css.h"
@@ -117,12 +116,14 @@ struct MultiWeb::Impl {
     std::deque<MultiCommand> commands;
     std::vector<DeviceInfo> radios;
     std::vector<double> lnbs;
-    std::atomic<double> decodeRatio{kMinBeaconRatio};   // MHz, one per radio
+    std::atomic<double> decodeRatio{kMinBeaconRatio};
+    std::atomic<bool> everRan{false};   // receiving has run since the app started: no countdown to start it by itself any more
+   // MHz, one per radio
     std::map<unsigned, std::string> publishers, udpOutputs;
     bool udpEnabled = true; std::string udpHost = "127.0.0.1"; int udpBase = 19000;
     std::string recording = "{\"on\":false}", update = "{\"available\":false}";
-    std::string ignored = "[]";
-    std::string calibration = "{\"state\":\"none\"}", load = "{}", autoMonitor = "{\"enabled\":false,\"message\":\"Stopped\",\"cards\":[],\"candidates\":[]}";
+    std::string ignored = "[]", gainOptimise = "{}";
+    std::string calibration = "{\"state\":\"none\"}", load = "{}";
     int selected = -1; bool radiosScanned = false;   // false until the first scan of the radios has finished
     double gain = 30;
     std::string message;
@@ -138,7 +139,8 @@ struct MultiWeb::Impl {
         { std::lock_guard<std::mutex> lock(mutex); rtlRadio = selected >= 0 && selected < (int)radios.size() && radios[selected].board == "rtlsdr"; plutoRadio = selected >= 0 && selected < (int)radios.size() && radios[selected].board == "pluto"; }
         // the width the PlutoSDR's analog filter really has (0 = not known for this radio): what was asked, at most 95% of the sample rate (as the radio driver sets it)
         const double filterMhz = plutoRadio && receiver.sampleRate() > 0 ? std::min(config.filterHz > 0 ? config.filterHz : 8e6, receiver.sampleRate() * 0.95) / 1e6 : 0;
-        out << "{\"version\":\"" << SDR_TIOUNER_VERSION << "\",\"beta\":" << (SDR_TIOUNER_BETA ? "true" : "false") << ",\"running\":" << (receiver.running() ? "true" : "false")
+        if (receiver.running()) everRan = true;
+        out << "{\"version\":\"" << SDR_TIOUNER_VERSION << "\",\"beta\":" << (SDR_TIOUNER_BETA ? "true" : "false") << ",\"running\":" << (receiver.running() ? "true" : "false") << ",\"everRan\":" << (everRan ? "true" : "false") << ",\"mirrored\":" << (receiver.mirrored() ? "true" : "false")
             << ",\"sampleRate\":" << receiver.sampleRate() << ",\"usableMhz\":" << receiver.sampleRate() * config.usableHalf * 2 / 1e6 << ",\"filterMhz\":" << filterMhz << ",\"centerMhz\":" << (config.centerIfHz + config.lnbHz - config.correctionHz) / 1e6 << ",\"alignTargets\":[" << receiver.alignTargetsMhz()[0] << ","
               << receiver.alignTargetsMhz()[1] << "," << receiver.alignTargetsMhz()[2] << "]"
             << ",\"rtlRadio\":" << (rtlRadio ? "true" : "false") << ",\"maxChannels\":" << config.maxChannels << ",\"sourceDrops\":" << receiver.sourceDrops()
@@ -184,8 +186,8 @@ struct MultiWeb::Impl {
         out << ",\"batcFloor\":" << std::llround(batcFloor) << ",\"decodeRatio\":" << ratio;
         out << ",\"batcConnected\":" << (batc.isConnected() ? "true" : "false");
         { std::lock_guard<std::mutex> lock(mutex);
-          out << ",\"autoMonitor\":" << autoMonitor;
           out << ",\"ignored\":" << ignored;
+          out << ",\"gainOptimise\":" << gainOptimise;
           out << ",\"radiosScanned\":" << (radiosScanned ? "true" : "false") << ",\"selectedRadio\":" << selected << ",\"gain\":" << gainState.gain << ",\"autoGain\":" << (gainState.automatic ? "true" : "false")
               << ",\"gainAvailable\":" << (gainState.available ? "true" : "false") << ",\"gainMin\":" << gainState.minimum
               << ",\"gainMax\":" << gainState.maximum << ",\"overloadEvents\":" << gainState.overloads
@@ -326,6 +328,16 @@ struct MultiWeb::Impl {
                 if (host.empty() || host.size() > 15 || inet_pton(AF_INET, host.c_str(), &parsed) != 1 || parsed.s_addr == 0 || parsed.s_addr == 0xFFFFFFFFu) { reply(400, "text/plain", "Enter an IPv4 address such as 192.168.1.50"); return; }
                 if (!std::isfinite(port) || port != std::floor(port) || port < 1024 || port > 65000 || (enabled != 0 && enabled != 1)) { reply(400, "text/plain", "Invalid port (1024-65000)"); return; }
                 command.action = MultiCommand::UdpSet; command.udpHost = host; command.udpPort = (int)port; command.udpEnabled = enabled == 1;
+            } else if (path == "/api/gain/optimise") {
+                if (!receiver.running()) { reply(409, "text/plain", "Start receiving first: the beacon is needed"); return; }
+                command.action = MultiCommand::GainOptimise;
+                const double cancel = number("cancel");
+                command.cancel = cancel == 1;
+            } else if (path == "/api/mirror") {
+                const double on = number("on");
+                if (on != 0 && on != 1) { reply(400, "text/plain", "Invalid spectrum switch"); return; }
+                if (!receiver.running()) { reply(409, "text/plain", "Start receiving first"); return; }
+                command.action = MultiCommand::MirrorSet; command.mirrored = on == 1;
             } else if (path == "/api/calibrate") {
                 if (!receiver.running()) { reply(409, "text/plain", "Start receiving first: the measurement needs the beacon"); return; }
                 command.action = MultiCommand::Calibrate;
@@ -335,9 +347,7 @@ struct MultiWeb::Impl {
                 if (enabled != 0 && enabled != 1) { reply(400, "text/plain", "Invalid recording switch"); return; }
                 if (enabled == 1 && !receiver.running()) { reply(409, "text/plain", "Start receiving first: there is nothing to record"); return; }
                 command.action = MultiCommand::RecordSet; command.record = enabled == 1;
-            } else if (path == "/api/auto/start") command.action = MultiCommand::AutoStart;
-            else if (path == "/api/auto/stop") command.action = MultiCommand::AutoStop;
-            else if (path == "/api/shutdown") command.action = MultiCommand::Shutdown;
+            } else if (path == "/api/shutdown") command.action = MultiCommand::Shutdown;
             else { reply(404, "text/plain", "Unknown command"); return; }
             { std::lock_guard<std::mutex> lock(mutex);
               if (commands.size() >= 16) { reply(409, "text/plain", "Receiver commands are busy"); return; }
@@ -347,10 +357,6 @@ struct MultiWeb::Impl {
         if (method != "GET") { reply(405, "text/plain", "GET or POST required"); return; }
         if(path=="/assets/magic-eye.js") {reply(200,"application/javascript",magicEyeScript);return;}
         if(path=="/assets/playback.js") {reply(200,"application/javascript",playbackScript);return;}
-        if (path == "/monitor") {
-            std::string page = autoMonitorPage; auto offset = page.find("__CONTROL_TOKEN__"); page.replace(offset,17,token);
-            reply(200,"text/html; charset=utf-8",page); return;
-        }
         if (path == "/" || path == "/receiver") {
             std::string page = multiWebPage; auto offset = page.find("__CONTROL_TOKEN__"); page.replace(offset, 17, token);
             reply(200, "text/html; charset=utf-8", page); return;
@@ -442,6 +448,7 @@ bool MultiWeb::takeCommand(MultiCommand& command) {
 }
 void MultiWeb::setRadios(const std::vector<DeviceInfo>& radios, int selected, double gain) { std::lock_guard<std::mutex> lock(p_->mutex); p_->radios = radios; p_->selected = selected; p_->radiosScanned = true; p_->gain = gain; }
 void MultiWeb::setDecodeRatio(double ratio) { p_->decodeRatio = ratio; }
+void MultiWeb::setGainOptimise(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->gainOptimise = json; }
 void MultiWeb::setLnbs(const std::vector<double>& mhz) { std::lock_guard<std::mutex> lock(p_->mutex); p_->lnbs = mhz; }
 void MultiWeb::setMessage(const std::string& message) { std::lock_guard<std::mutex> lock(p_->mutex); p_->message = message; }
 void MultiWeb::setNotice(const std::string& text, bool centred) { std::lock_guard<std::mutex> lock(p_->mutex); p_->notice = text; p_->noticeCentred = centred; ++p_->noticeSeq; }
@@ -452,6 +459,5 @@ void MultiWeb::setCalibration(const std::string& json) { std::lock_guard<std::mu
 void MultiWeb::setUdpSettings(bool enabled, const std::string& host, int basePort) { std::lock_guard<std::mutex> lock(p_->mutex); p_->udpEnabled = enabled; p_->udpHost = host; p_->udpBase = basePort; }
 std::vector<uint16_t> MultiWeb::batcFrame() const { return p_->batc.latest(); }
 void MultiWeb::setIgnored(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->ignored=json; }
-void MultiWeb::setAutoMonitor(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->autoMonitor=json; }
 void MultiWeb::setRecording(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->recording = json; }
 void MultiWeb::setUpdate(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->update = json; }

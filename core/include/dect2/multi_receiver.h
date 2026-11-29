@@ -60,6 +60,9 @@ public:
     bool startDemo(std::string& error, int secondStandard = 1);
     void stop();
     void setGain(bool automatic, double gain);
+    // For a radio that delivers a mirrored spectrum (I and Q the other way round): the samples are turned back before anything sees them
+    void setMirrored(bool mirrored);
+    bool mirrored() const;
     SharedGainStatus gainStatus() const;
     bool running() const;
     double sampleRate() const;

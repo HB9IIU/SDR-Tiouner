@@ -3,7 +3,7 @@
 
 // The receiver page mirrors the band: a channel on the beacon and one on every transmission the BATC spectrum shows, whatever the radio
 // window covers (a channel outside it waits until the window reaches it). A channel whose transmission has stopped is released.
-// Called only by the receiver control loop, like the Auto Monitor.
+// Called only by the receiver control loop.
 class BandFollower {
     struct Track { double mhz = 0, lastSeen = 0; };
     struct Ignored { double mhz = 0, rate = 0, lastSeen = 0; };

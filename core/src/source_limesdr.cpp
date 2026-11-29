@@ -354,10 +354,10 @@ void listLime(std::vector<DeviceInfo>& out) {
             else { d.minFreqHz = 0.1e6; d.maxFreqHz = 3.8e9; }
         }
         out.push_back(d);
-        // one entry per receive socket as well, for an antenna that is not on the input the automatic choice would take (the Mini has
-        // no LNAL socket); the first entry stays the automatic one
+        // A board with several receive sockets also gets one entry per socket, for an antenna that is not on the input the automatic
+        // choice would take. The Mini has one receive socket and gets only the automatic entry.
         const bool mini = info.find("Mini") != std::string::npos;
-        for (const char* port : mini ? std::vector<const char*>{"LNAW", "LNAH"} : std::vector<const char*>{"LNAL", "LNAH", "LNAW"}) {
+        for (const char* port : mini ? std::vector<const char*>{} : std::vector<const char*>{"LNAL", "LNAH", "LNAW"}) {
             DeviceInfo e = d;
             e.nativeArgs = info + "#port=" + port;
             e.name = (comma == std::string::npos ? info : info.substr(0, comma)) + " " + port + " (native, experimental)";

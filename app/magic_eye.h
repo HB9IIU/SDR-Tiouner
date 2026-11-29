@@ -1,5 +1,5 @@
 #pragma once
-inline constexpr const char* magicEyeScript = R"MAGICEYE(// Vintage phosphor eye, shared by Receiver and Auto Monitor. No network polling.
+inline constexpr const char* magicEyeScript = R"MAGICEYE(// Vintage phosphor eye, of the Receiver page. No network polling.
 (()=>{
 const rates=['1/4','1/3','2/5','1/2','3/5','2/3','3/4','4/5','5/6','8/9','9/10'];
 // Approximate normal-frame DVB-S2 Es/N0 references, matching core dvbs_s2.cpp table 13.

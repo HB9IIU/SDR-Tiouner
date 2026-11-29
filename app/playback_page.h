@@ -12,7 +12,7 @@ async function playbackRequest(action){
  const generation=++playbackGeneration;
  if(action==='claim')pausePlayback();
  try{
-  const page=location.pathname==='/monitor'?'monitor':'receiver';
+  const page='receiver';
   const r=await fetch('/api/playback/'+action+'?client='+playbackClient+'&page='+page,{method:'POST',headers:{'X-OnAir-Control':token},signal:AbortSignal.timeout(3000)});
   if(!r.ok)throw Error('Playback control unavailable');
   const result=await r.json();if(generation!==playbackGeneration||playbackStopped)return;
@@ -20,7 +20,7 @@ async function playbackRequest(action){
   if(action==='claim'&&playbackActive&&playbackBroadcast)playbackBroadcast.postMessage(playbackClient);
   if(!playbackActive)pausePlayback();
   const banner=document.querySelector('#playback-notice');banner.hidden=playbackActive;
-  document.querySelector('#playback-text').textContent=result.page?'Video is active on the '+(result.page==='monitor'?'Auto Monitor':'Receiver')+' page.':'Video playback is paused.';
+  document.querySelector('#playback-text').textContent=result.page?'Video is active in another window or tab.':'Video playback is paused.';
  }catch(e){if(generation===playbackGeneration){pausePlayback();document.querySelector('#playback-notice').hidden=false;document.querySelector('#playback-text').textContent='Video paused: unable to confirm playback ownership.';}}
 }
 function startPlaybackControl(){

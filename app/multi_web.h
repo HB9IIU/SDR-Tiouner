@@ -5,7 +5,7 @@
 #include <string>
 
 struct MultiCommand {
-    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, CalibrationPromptSeen, Shutdown, AutoStart, AutoStop, RecordSet, RecordOpen, LnbSet, DecodeSet, IgnoreSet } action;
+    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, CalibrationPromptSeen, Shutdown, RecordSet, RecordOpen, LnbSet, DecodeSet, IgnoreSet, GainOptimise, MirrorSet } action;
     int device = -1;
     unsigned id = 0;
     double gain = 30;
@@ -13,6 +13,8 @@ struct MultiCommand {
     dect2::ChannelConfig channel;
     double centreMhz = 10495;         // PositionCapture: satellite centre of the RX window; IgnoreSet: the frequency of the station
     bool ignore = true;              // IgnoreSet: false takes the station up again
+    bool cancel = false;             // GainOptimise: stop a running one
+    bool mirrored = false;           // MirrorSet: turn the spectrum of this radio round
     int align = 1;                   // AlignCapture: 0 left, 1 centre, 2 right
     bool udpEnabled = true;          // UdpSet: where the untouched TS of every running channel goes
     std::string udpHost = "127.0.0.1";
@@ -46,7 +48,7 @@ public:
     void setLoad(const std::string& json);   // shown on the page, which edits them with /api/udp   // "" = no UDP stream for the channel right now
     std::vector<uint16_t> batcFrame() const;
     void setDecodeRatio(double ratio);
-    void setAutoMonitor(const std::string& json);
+    void setGainOptimise(const std::string& json);   // progress and result of "Optimise gain" ("gainOptimise" in the state)
     // The ignored transmissions as a JSON array ("ignored" in the state)
     void setIgnored(const std::string& json);
     // The recording as a JSON object, passed through to the page ("recording" in the state)

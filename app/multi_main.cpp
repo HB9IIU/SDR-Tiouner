@@ -2,6 +2,8 @@
 #include "multi_web.h"
 #include "auto_monitor.h"
 #include "band_follow.h"
+#include "gain_optimise.h"
+#include "mirror_detect.h"
 #include "multi_udp.h"
 #include "multi_record.h"
 #ifdef _WIN32
@@ -47,6 +49,7 @@ struct Settings {
     std::map<std::string,bool> calibrationPromptSeen;
     std::map<std::string,double> rxPositions; // preferred satellite centre MHz, keyed by radio identity
     std::map<std::string,double> manualGains;  // gain set by hand (dB), keyed by radio identity; a radio without an entry runs on automatic gain
+    std::map<std::string,int> mirrors;   // mirrored spectrum per radio: 0 / 1 as found on the beacon, 2 / 3 switched off / on by hand
     std::map<std::string,double> lnbs;   // LNB local oscillator (MHz) keyed by radio identity; a radio without an entry uses lnb_mhz
     double defaultLnbHz = 9750e6;        // lnb_mhz of the file (capture.lnbHz follows the radio in use)
     double legacyCorrection = 0;   // correction_hz of the file: for a radio that was never calibrated
@@ -101,6 +104,12 @@ Settings load(const fs::path& path) {
             const double manual = number(trim(value.substr(split + 1)));
             if (manual < 0 || manual > 100) throw std::runtime_error("Invalid saved manual gain");
             settings.manualGains[trim(value.substr(0, split))] = manual;
+        } else if (key == "mirrored") {
+            const auto split = value.rfind(',');
+            if (split == std::string::npos) throw std::runtime_error("mirrored=radio,0..3");
+            const double how = number(trim(value.substr(split + 1)));
+            if (how != 0 && how != 1 && how != 2 && how != 3) throw std::runtime_error("Invalid mirrored value");
+            settings.mirrors[trim(value.substr(0, split))] = (int)how;
         } else if (key == "lnb") {   // lnb=<radio key>,<MHz>
             const auto split = value.rfind(',');
             if (split == std::string::npos) throw std::runtime_error("lnb=radio,MHz");
@@ -165,6 +174,7 @@ void save(const fs::path& path, const Settings& settings) {
     for (const auto& entry : settings.calibrationPromptSeen) if (entry.second) out << "calibration_prompt_seen=" << entry.first << '\n';
     for (const auto& position : settings.rxPositions) out << "rx_position=" << position.first << ',' << position.second << '\n';
     for (const auto& gain : settings.manualGains) out << "manual_gain=" << gain.first << ',' << gain.second << '\n';
+    for (const auto& mirror : settings.mirrors) out << "mirrored=" << mirror.first << ',' << mirror.second << '\n';
     for (const auto& lnb : settings.lnbs) out << "lnb=" << lnb.first << ',' << lnb.second << '\n';
     // the start list of the file stays as it is: at every start the channels come back on it, whatever was tuned while the program ran
     for (const auto& channel : settings.channels) out << "channel=" << channel.satelliteMhz << ',' << channel.symbolRate / 1000 << ',' << channel.standard << '\n';
@@ -190,6 +200,7 @@ const Settings::Calibration* findCalibration(const Settings& settings, const std
 // the correction is moved by that much, and the channel gets its own settings back.
 struct CalibrationRun {
     int phase = 0;   // 0 idle, 1 waiting for the beacon to lock, 2 measuring
+    bool automatic = false;   // started by the app for a radio without a saved offset
     unsigned id = 0;
     ChannelConfig saved;
     double windowMhz = 0;   // where the RX window was (satellite MHz) when it had to be moved to the beacon, else 0
@@ -218,13 +229,6 @@ std::string slowBandNotice(const DeviceInfo& d, double rateHz) {
     else
         std::snprintf(b, sizeof b, "Part of the band only\nThis radio's connection delivers %.1f MHz of the 9 MHz band.\n%s", mhz, kPositionHint);
     return b;
-}
-
-// Demo mode has no internet band feed: the two synthetic 1.5 MS/s carriers (10491.5 and 10496.5 MHz) as a BATC-style spectrum frame.
-static std::vector<uint16_t> demoBatcFrame() {
-    std::vector<uint16_t> bins(9001, 10000);   // 10490.5-10499.5 MHz, 1 kHz per bin
-    for (const int centre : {1000, 6000}) for (int i = centre - 750; i <= centre + 750; ++i) bins[i] = 23000;
-    return bins;
 }
 
 int main(int argc, char** argv) {
@@ -272,7 +276,6 @@ int main(int argc, char** argv) {
             settings.channels = {{10491.5,1500000,0,false},{10496.5,1500000,0,false}};
         }
         MultiReceiver receiver(settings.capture);
-        AutoMonitor autoMonitor;
         auto persist = [&] { save(configPath,settings); };
         receiver.setGain(settings.automaticGain,settings.gain);
         for (const auto& channel : settings.channels)   // a saved channel outside this capture is left out, not a reason to stop
@@ -349,6 +352,40 @@ int main(int argc, char** argv) {
         unsigned loadSeq = 0;
         BandFollower follower;   // the receiver page's channels: the beacon and every transmission on the air
         follower.ratio = settings.decodeLevel; web.setDecodeRatio(settings.decodeLevel);
+        GainOptimiser optimiser;   // "Optimise gain": what it borrows is given back when it ends
+        struct { unsigned channel = 0; uint64_t seq = 0, overloads = 0; double windowMhz = 0, gain = 0; bool automatic = true; } optimising;
+        // a mirrored spectrum is looked for after each start, until the beacon shows which way round it is
+        struct { bool looking = false; double until = 0; uint64_t seq = 0; int side = 0, count = 0; } mirrorCheck;
+        unsigned optimiseResultSeq = 0; std::string optimiseResult;   // shown on the page when a run has ended
+        auto steady = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+        auto windowBack = [&] {
+            if (optimising.windowMhz > 0 && receiver.running()) receiver.setCenterIf(optimising.windowMhz * 1e6 - receiver.config().lnbHz + receiver.config().correctionHz);
+            optimising.windowMhz = 0;
+        };
+        bool offsetTried = false;   // one automatic offset measurement per capture
+        auto startCalibration = [&](bool automatic) {
+            const auto list = receiver.channels();
+            if (!receiver.running()) error = "Start receiving first";
+            else if (calibration.phase) error = "The offset measurement is already running";
+            else if (list.empty()) error = "There is no channel to measure with";
+            else {
+                calibration.id = list.front().id; calibration.saved = list.front().config; calibration.failure.clear();
+                // The window goes to the beacon when the beacon does not fit in it (a narrow radio: always, centred on it), and
+                // comes back afterwards.
+                const auto& capture = receiver.config();
+                const double rate = receiver.sampleRate(), lnb = capture.lnbHz, correction = capture.correctionHz;
+                const double beaconIf = kBeaconMhz * 1e6 - lnb + correction;
+                calibration.windowMhz = 0;
+                if (rate < 3e6 || std::fabs(beaconIf - capture.centerIfHz) + kBeaconRate * 1.35 / 2 > rate * receiver.config().usableHalf) {
+                    calibration.windowMhz = (capture.centerIfHz + lnb - correction) / 1e6;
+                    receiver.setCenterIf(rate < 3e6 ? beaconIf : receiver.alignTargetsMhz()[0] * 1e6 - lnb + correction);
+                }
+                if (receiver.configure(calibration.id, ChannelConfig{kBeaconMhz, kBeaconRate, 0, true}, error)) {
+                    calibration.automatic = automatic; calibration.phase = 1; calibration.since = std::chrono::steady_clock::now();
+                    web.setMessage("Measuring the frequency offset on the beacon at 10491.500 MHz...");
+                } else if (calibration.windowMhz > 0) receiver.setCenterIf(calibration.windowMhz * 1e6 - lnb + correction);
+            }
+        };
         while (!quit) {
             // The page was closed and none came back (a reload or a change of page takes a second or so): quit, also while recording
             if (web.pagesClosed(std::chrono::seconds(15))) { std::cout << "The page was closed: SDR-Tiouner is quitting." << std::endl; break; }
@@ -356,19 +393,12 @@ int main(int argc, char** argv) {
             if (web.takeCommand(command)) {
                 try {
                 error.clear();
-                // Auto Monitor does not need the Receiver page: with no capture running it starts the selected radio itself.
-                bool autoAfterStart = false;
-                if (command.action == MultiCommand::AutoStart && !receiver.running() && selected >= 0 && !calibration.phase) {
-                    command.action = MultiCommand::RadioStart; command.device = selected; command.gain = settings.gain; autoAfterStart = true;
+                if (optimiser.active() && (command.action == MultiCommand::GainSet || command.action == MultiCommand::RadioStop || command.action == MultiCommand::Calibrate ||
+                                           command.action == MultiCommand::PositionCapture || command.action == MultiCommand::AlignCapture)) {
+                    optimiser.cancel(); windowBack();
+                    if (receiver.running()) receiver.setGain(optimising.automatic, optimising.gain);
                 }
-                if (autoMonitor.enabled && command.action != MultiCommand::AutoStart && command.action != MultiCommand::AutoStop &&
-                    command.action != MultiCommand::CalibrationPromptSeen && command.action != MultiCommand::GainSet && command.action != MultiCommand::UdpSet && command.action != MultiCommand::RecordSet && command.action != MultiCommand::RecordOpen && command.action != MultiCommand::LnbSet) autoMonitor.stop(receiver);
-                if (command.action == MultiCommand::AutoStart) {
-                    if (calibration.phase) error = "Wait for the offset measurement to finish";
-                    else autoMonitor.start(receiver);
-                }
-                else if (command.action == MultiCommand::AutoStop) autoMonitor.stop(receiver);
-                else if (command.action == MultiCommand::Shutdown) quit = true;
+                if (command.action == MultiCommand::Shutdown) quit = true;
                 else if (command.action == MultiCommand::RadioStop) { receiver.stop(); web.setMessage("Shared capture stopped"); }
                 else if (command.action == MultiCommand::RadioRefresh) { if (!receiver.running()) refresh(); }
                 else if (command.action == MultiCommand::RadioStart) {
@@ -391,6 +421,13 @@ int main(int argc, char** argv) {
                                 settings.gain = tune.gainDb;
                             }
                             receiver.setGain(settings.automaticGain, settings.gain);
+                            {
+                                const auto saved = settings.mirrors.find(radioKey(radios[selected]));
+                                const int how = saved != settings.mirrors.end() ? saved->second : 0;
+                                receiver.setMirrored(how == 1 || how == 3);
+                                offsetTried = false;
+                                mirrorCheck = {how < 2, std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() + 30, 0, 0, 0};
+                            }
                             // the LNB used with this radio (before anything that turns satellite frequencies into IF)
                             settings.capture.lnbHz = lnbFor(radios[selected]);
                             receiver.setLnb(settings.capture.lnbHz);
@@ -447,6 +484,35 @@ int main(int argc, char** argv) {
                     }
                     receiver.setGain(settings.automaticGain,settings.gain); persist();
                     web.setMessage(settings.automaticGain ? "Automatic gain enabled for the shared radio" : "Manual gain selected");
+                } else if (command.action == MultiCommand::GainOptimise && command.cancel) {
+                    if (optimiser.active()) { optimiser.cancel(); windowBack(); receiver.setGain(optimising.automatic, optimising.gain); web.setMessage("Gain optimisation cancelled: the gain is as before"); }
+                } else if (command.action == MultiCommand::GainOptimise) {
+                    const auto status = receiver.gainStatus();
+                    unsigned beacon = 0;
+                    for (const auto& ch : receiver.channels()) if (ch.config.enabled && std::abs(ch.config.satelliteMhz - kBeaconMhz) < .01) beacon = ch.id;
+                    if (!receiver.running()) error = "Start receiving first";
+                    else if (calibration.phase) error = "Wait for the offset measurement to finish";
+                    else if (optimiser.active()) error = "The gain is already being optimised";
+                    else if (!status.available) error = "This radio's gain cannot be set";
+                    else if (!beacon) error = "The beacon is needed: tick its box first";
+                    else {
+                        optimising = {beacon, 0, status.overloads, 0, status.gain, status.automatic};
+                        // as for the offset measurement: a window that does not hold the beacon goes there and comes back afterwards
+                        const auto& capture = receiver.config();
+                        const double rate = receiver.sampleRate(), lnb = capture.lnbHz, correction = capture.correctionHz;
+                        const double beaconIf = kBeaconMhz * 1e6 - lnb + correction;
+                        if (rate < 3e6 || std::fabs(beaconIf - capture.centerIfHz) + kBeaconRate * 1.35 / 2 > rate * capture.usableHalf) {
+                            optimising.windowMhz = (capture.centerIfHz + lnb - correction) / 1e6;
+                            receiver.setCenterIf(rate < 3e6 ? beaconIf : receiver.alignTargetsMhz()[0] * 1e6 - lnb + correction);
+                        }
+                        optimiser.start(steady(), status.minimum, status.maximum);
+                        receiver.setGain(false, optimiser.gain());
+                    }
+                } else if (command.action == MultiCommand::MirrorSet) {
+                    receiver.setMirrored(command.mirrored); mirrorCheck.looking = false;
+                    if (selected >= 0 && selected < (int)radios.size()) settings.mirrors[radioKey(radios[selected])] = command.mirrored ? 3 : 2;
+                    persist();
+                    web.setMessage(command.mirrored ? "Spectrum flipped for this radio" : "Spectrum as the radio delivers it");
                 } else if (command.action == MultiCommand::LnbSet) {
                     if (receiver.running()) error = "Stop receiving before changing the LNB frequency";
                     else if (command.device < 0 || command.device >= (int)radios.size()) error = "Radio is no longer listed; refresh radios";
@@ -489,31 +555,11 @@ int main(int argc, char** argv) {
                         web.setMessage(std::string("RX window: ") + range);
                     }
                 } else if (command.action == MultiCommand::Calibrate) {
-                    const auto list = receiver.channels();
-                    if (!receiver.running()) error = "Start receiving first";
-                    else if (calibration.phase) error = "The offset measurement is already running";
-                    else if (list.empty()) error = "There is no channel to measure with";
-                    else {
-                        calibration.id = list.front().id; calibration.saved = list.front().config; calibration.failure.clear();
-                        // The window goes to the beacon when the beacon does not fit in it (a narrow radio: always, centred on it), and
-                        // comes back afterwards.
-                        const auto& capture = receiver.config();
-                        const double rate = receiver.sampleRate(), lnb = capture.lnbHz, correction = capture.correctionHz;
-                        const double beaconIf = kBeaconMhz * 1e6 - lnb + correction;
-                        calibration.windowMhz = 0;
-                        if (rate < 3e6 || std::fabs(beaconIf - capture.centerIfHz) + kBeaconRate * 1.35 / 2 > rate * receiver.config().usableHalf) {
-                            calibration.windowMhz = (capture.centerIfHz + lnb - correction) / 1e6;
-                            receiver.setCenterIf(rate < 3e6 ? beaconIf : receiver.alignTargetsMhz()[0] * 1e6 - lnb + correction);
-                        }
-                        if (receiver.configure(calibration.id, ChannelConfig{kBeaconMhz, kBeaconRate, 0, true}, error)) {
-                            calibration.phase = 1; calibration.since = std::chrono::steady_clock::now();
-                            web.setMessage("Measuring the frequency offset on the beacon at 10491.500 MHz...");
-                        } else if (calibration.windowMhz > 0) receiver.setCenterIf(calibration.windowMhz * 1e6 - lnb + correction);
-                    }
+                    startCalibration(false);
                 } else if (command.action == MultiCommand::DecodeSet) {
                     settings.decodeLevel = command.decodeRatio;
-                    // only the receiver page's own channels follow it; the Auto Monitor and the offset measurement keep theirs
-                    if (receiver.running() && !autoMonitor.enabled && !calibration.phase) follower.setRatio(receiver, web.batcFrame(), settings.decodeLevel);
+                    // not while the offset measurement borrows a channel
+                    if (receiver.running() && !calibration.phase) follower.setRatio(receiver, web.batcFrame(), settings.decodeLevel);
                     else follower.ratio = settings.decodeLevel;
                     web.setDecodeRatio(settings.decodeLevel); persist();
                 } else if (command.action == MultiCommand::IgnoreSet) {
@@ -548,7 +594,6 @@ int main(int argc, char** argv) {
                     // tuning never moves the RX window: a channel put outside it is accepted and waits for the window
                     else if (receiver.configure(command.id,command.channel,error,true)) { persist(); web.setMessage(command.channel.enabled ? "Channel tuning" : "Channel stopped"); }
                 }
-                if (autoAfterStart && error.empty() && receiver.running()) autoMonitor.start(receiver);
                 if (!error.empty()) { web.setMessage(error); std::cerr << error << '\n'; }
                 } catch (const std::exception& e) {
                     // A channel command or settings-write failure must not tear down
@@ -556,11 +601,9 @@ int main(int argc, char** argv) {
                     web.setMessage(e.what()); std::cerr << e.what() << '\n';
                 }
             }
-            autoMonitor.tick(receiver,demo ? demoBatcFrame() : web.batcFrame(),std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
-            // not while the Auto Monitor owns the channels, nor while the offset measurement borrows one; the demo keeps its two
-            if (!demo && !autoMonitor.enabled && !calibration.phase)
+            // not while the offset measurement or the gain optimisation needs the channels; the demo keeps its two
+            if (!demo && !calibration.phase && !optimiser.active())
                 follower.tick(receiver, web.batcFrame(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
-            web.setAutoMonitor(autoMonitor.json());
             if (!receiver.running()) follower.reset();
             web.setIgnored(follower.ignoredJson());
             for (const auto& channel : receiver.channels()) {
@@ -581,6 +624,64 @@ int main(int argc, char** argv) {
                     publisher->stream.setSource(source,std::to_string(channel.revision)); publisher->revision = channel.revision;
                 }
                 web.setPublisher(channel.id,publisher->stream.status());
+            }
+            if (optimiser.active()) {
+                DvbsTelemetry tel; double age = -1;
+                for (const auto& ch : receiver.channels()) if (ch.id == optimising.channel && ch.config.enabled) { tel = ch.telemetry; age = ch.packetAgeSeconds; }
+                const bool fresh = tel.tsLock && age >= 0 && age < 2 && tel.seq != optimising.seq;
+                if (fresh) optimising.seq = tel.seq;
+                const auto overloads = receiver.gainStatus().overloads;
+                const bool overload = overloads > optimising.overloads; optimising.overloads = overloads;
+                if (!receiver.running()) { optimiser.cancel(); optimising.windowMhz = 0; }
+                else if (optimiser.update(steady(), fresh, tel.merDb, overload)) {
+                    if (optimiser.active()) receiver.setGain(false, optimiser.gain());
+                    else {
+                        windowBack();
+                        char text[200];
+                        if (optimiser.ok()) {
+                            settings.automaticGain = false; settings.gain = optimiser.chosenGain();
+                            if (selected >= 0 && selected < (int)radios.size()) settings.manualGains[radioKey(radios[selected])] = settings.gain;
+                            receiver.setGain(false, settings.gain);
+                            try { persist(); } catch (const std::exception& e) { std::cerr << e.what() << '\n'; }
+                            std::snprintf(text, sizeof text, "Gain optimised\n%.0f dB (beacon MER %.1f dB), saved for this radio.", settings.gain, optimiser.chosenMer());
+                        } else {
+                            receiver.setGain(optimising.automatic, optimising.gain);
+                            std::snprintf(text, sizeof text, "Gain not optimised\nThe beacon was not received well enough on any step. The gain is as before.");
+                        }
+                        optimiseResult = text; ++optimiseResultSeq; std::cout << text << std::endl;
+                    }
+                }
+            }
+            {
+                std::string escaped;
+                for (char c : optimiseResult) { if (c == '\n') escaped += "\\n"; else { if (c == '"' || c == '\\') escaped += '\\'; escaped += c; } }
+                std::ostringstream o;
+                o << "{\"running\":" << (optimiser.active() ? "true" : "false") << ",\"step\":" << optimiser.step() << ",\"steps\":" << optimiser.steps() << ",\"gain\":" << optimiser.gain()
+                  << ",\"progress\":" << optimiser.progress(steady()) << ",\"seq\":" << optimiseResultSeq << ",\"result\":\"" << escaped << "\"}";
+                web.setGainOptimise(o.str());
+            }
+            if (mirrorCheck.looking && receiver.running() && !calibration.phase && !optimiser.active()) {
+                SpectrumFrame frame;
+                if (steady() > mirrorCheck.until) mirrorCheck.looking = false;
+                else if (receiver.spectrum(frame, mirrorCheck.seq)) {
+                    mirrorCheck.seq = frame.seq;
+                    const auto& capture = receiver.config();
+                    const double offset = kBeaconMhz * 1e6 - capture.lnbHz + capture.correctionHz - capture.centerIfHz;
+                    const int side = beaconSide(frame.dbfs, receiver.sampleRate(), offset);
+                    mirrorCheck.count = side && side == mirrorCheck.side ? mirrorCheck.count + 1 : side ? 1 : 0;
+                    mirrorCheck.side = side;
+                    if (mirrorCheck.count >= 15) {   // a second and a half of the same answer
+                        mirrorCheck.looking = false;
+                        if (side < 0) {
+                            const bool mirrored = !receiver.mirrored();
+                            receiver.setMirrored(mirrored);
+                            if (selected >= 0 && selected < (int)radios.size()) settings.mirrors[radioKey(radios[selected])] = mirrored ? 1 : 0;
+                            try { persist(); } catch (const std::exception& e) { std::cerr << e.what() << '\n'; }
+                            web.setNotice("Spectrum turned round\nThe beacon showed that this radio delivers a mirrored spectrum. It is turned back and remembered for this radio. The switch is in Select your SDR.");
+                            std::cout << "Mirrored spectrum detected on the beacon: turned back" << std::endl;
+                        }
+                    }
+                }
             }
             if (calibration.phase) {
                 const auto now = std::chrono::steady_clock::now();
@@ -629,13 +730,12 @@ int main(int argc, char** argv) {
             {
                 std::ostringstream o; o.precision(12);
                 const auto* known = selected >= 0 && selected < (int)radios.size() ? findCalibration(settings, radioKey(radios[selected])) : nullptr;
-                if (calibration.phase) o << "{\"state\":\"running\",\"step\":" << calibration.phase << "}";
+                if (calibration.phase) o << "{\"state\":\"running\",\"auto\":" << (calibration.automatic ? "true" : "false") << ",\"step\":" << calibration.phase << "}";
                 else if (!calibration.failure.empty()) o << "{\"state\":\"failed\",\"message\":\"" << calibration.failure << "\"}";
                 else if (known) o << "{\"state\":\"ok\",\"correctionHz\":" << known->correctionHz << ",\"when\":" << known->when << "}";
                 else o << "{\"state\":\"none\"}";
                 bool prompt = false;
-                const bool eligible = receiver.running() && !calibration.phase && !known && selected >= 0 && selected < (int)radios.size() &&
-                    !settings.calibrationPromptSeen[radioKey(radios[selected])];
+                const bool eligible = !offsetTried && receiver.running() && !calibration.phase && !optimiser.active() && !known && selected >= 0 && selected < (int)radios.size();
                 const ChannelStatus* beacon = nullptr;
                 const auto channels = receiver.channels();
                 if (eligible) for (const auto& channel : channels)
@@ -647,7 +747,8 @@ int main(int argc, char** argv) {
                     if (beaconRadio != selected || beaconRevision != beacon->revision || beaconStableSince == std::chrono::steady_clock::time_point{}) {
                         beaconStableSince = now; beaconRadio = selected; beaconRevision = beacon->revision;
                     }
-                    prompt = now - beaconStableSince >= std::chrono::seconds(5);
+                    // the beacon has been locked for a moment: measure now; if it fails, the next start tries again
+                    if (now - beaconStableSince >= std::chrono::seconds(3)) { offsetTried = true; error.clear(); startCalibration(true); if (!error.empty()) std::cerr << error << '\n'; }
                 }
                 auto json = o.str(); json.pop_back();
                 json += std::string(",\"prompt\":") + (prompt ? "true" : "false") + "}";

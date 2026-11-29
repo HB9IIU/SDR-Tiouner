@@ -202,6 +202,7 @@ struct MultiReceiver::Impl {
     IqRing ring{1u << 20}; // 8 MiB, rather than one full wideband ring per decoder
     std::unique_ptr<IqSource> source;
     std::atomic<bool> active{false}, quit{false};
+    std::atomic<bool> mirrored{false};
     std::thread captureThread;
     mutable std::mutex mutex;
     std::vector<std::unique_ptr<Channel>> pool;
@@ -275,6 +276,7 @@ void MultiReceiver::feed(const cf32* samples, size_t count) {
     if (!count) return;
     auto block = std::make_shared<std::vector<cf32>>(samples, samples + count);
     for (auto& sample : *block) if (!std::isfinite(sample.real()) || !std::isfinite(sample.imag())) sample = {};
+    if (p_->mirrored) for (auto& sample : *block) sample = std::conj(sample);
     // Only display-rate snapshots are FFTed; the same unmodified IQ block feeds every channel.
     const auto now = Clock::now();
     if (now >= p_->nextSpectrum) {
@@ -417,6 +419,8 @@ void MultiReceiver::setGain(bool automatic, double gain) {
     if (p_->gain.available) p_->gainRequest = std::make_pair(automatic,gain);
     else { p_->gain.automatic = automatic; p_->gain.gain = gain; p_->gain.status = "Gain control inactive (no live radio)"; }
 }
+void MultiReceiver::setMirrored(bool mirrored) { p_->mirrored = mirrored; }
+bool MultiReceiver::mirrored() const { return p_->mirrored; }
 SharedGainStatus MultiReceiver::gainStatus() const { std::lock_guard<std::mutex> lock(p_->mutex); return p_->gain; }
 bool MultiReceiver::running() const { return p_->active; }
 double MultiReceiver::sampleRate() const { return p_->rate; }
