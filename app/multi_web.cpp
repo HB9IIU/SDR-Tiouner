@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <map>
 #include <set>
 #include <random>
@@ -124,7 +125,9 @@ struct MultiWeb::Impl {
     std::string recording = "{\"on\":false}", update = "{\"available\":false}";
     std::string ignored = "[]", gainOptimise = "{}";
     std::string calibration = "{\"state\":\"none\"}", load = "{}";
+    std::filesystem::path infoFolder;   // set before the server starts
     int selected = -1; bool radiosScanned = false;   // false until the first scan of the radios has finished
+    unsigned radioLists = 0;   // counts the lists handed over: the page waits for a new one after Refresh
     double gain = 30;
     std::string message;
     std::string notice;
@@ -188,7 +191,7 @@ struct MultiWeb::Impl {
         { std::lock_guard<std::mutex> lock(mutex);
           out << ",\"ignored\":" << ignored;
           out << ",\"gainOptimise\":" << gainOptimise;
-          out << ",\"radiosScanned\":" << (radiosScanned ? "true" : "false") << ",\"selectedRadio\":" << selected << ",\"gain\":" << gainState.gain << ",\"autoGain\":" << (gainState.automatic ? "true" : "false")
+          out << ",\"radiosScanned\":" << (radiosScanned ? "true" : "false") << ",\"radioLists\":" << radioLists << ",\"selectedRadio\":" << selected << ",\"gain\":" << gainState.gain << ",\"autoGain\":" << (gainState.automatic ? "true" : "false")
               << ",\"gainAvailable\":" << (gainState.available ? "true" : "false") << ",\"gainMin\":" << gainState.minimum
               << ",\"gainMax\":" << gainState.maximum << ",\"overloadEvents\":" << gainState.overloads
               << ",\"gainStatus\":\"" << escape(gainState.status) << "\",\"gainDetail\":\"" << escape(gainState.detail) << "\",\"noticeSeq\":" << noticeSeq << ",\"noticeCentred\":" << (noticeCentred ? "true" : "false") << ",\"notice\":\"" << escape(notice) << "\",\"message\":\"" << escape(message)
@@ -333,6 +336,7 @@ struct MultiWeb::Impl {
                 command.action = MultiCommand::GainOptimise;
                 const double cancel = number("cancel");
                 command.cancel = cancel == 1;
+                command.beaconOn = number("beacon") == 1;
             } else if (path == "/api/mirror") {
                 const double on = number("on");
                 if (on != 0 && on != 1) { reply(400, "text/plain", "Invalid spectrum switch"); return; }
@@ -347,7 +351,8 @@ struct MultiWeb::Impl {
                 if (enabled != 0 && enabled != 1) { reply(400, "text/plain", "Invalid recording switch"); return; }
                 if (enabled == 1 && !receiver.running()) { reply(409, "text/plain", "Start receiving first: there is nothing to record"); return; }
                 command.action = MultiCommand::RecordSet; command.record = enabled == 1;
-            } else if (path == "/api/shutdown") command.action = MultiCommand::Shutdown;
+            } else if (path == "/api/reset") command.action = MultiCommand::ResetSettings;
+            else if (path == "/api/shutdown") command.action = MultiCommand::Shutdown;
             else { reply(404, "text/plain", "Unknown command"); return; }
             { std::lock_guard<std::mutex> lock(mutex);
               if (commands.size() >= 16) { reply(409, "text/plain", "Receiver commands are busy"); return; }
@@ -356,6 +361,20 @@ struct MultiWeb::Impl {
         }
         if (method != "GET") { reply(405, "text/plain", "GET or POST required"); return; }
         if(path=="/assets/magic-eye.js") {reply(200,"application/javascript",magicEyeScript);return;}
+        // the "Tested radios" page: plain files of its one folder (a name with letters, digits, - and . only: nothing outside it)
+        if (path.rfind("/tested-devices/", 0) == 0) {
+            std::string name = path.substr(std::string("/tested-devices/").size());
+            if (name.empty()) name = "index.html";
+            const bool plain = name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-.") == std::string::npos && name[0] != '.';
+            const auto dot = name.rfind('.');
+            const std::string ext = dot == std::string::npos ? "" : name.substr(dot + 1);
+            const char* type = ext == "html" ? "text/html; charset=utf-8" : ext == "jpg" ? "image/jpeg" : ext == "png" ? "image/png" : nullptr;
+            if (plain && type) {
+                std::ifstream file(infoFolder / name, std::ios::binary);
+                if (file) { std::ostringstream content; content << file.rdbuf(); reply(200, type, content.str()); return; }
+            }
+            reply(404, "text/plain", "Not found"); return;
+        }
         if(path=="/assets/playback.js") {reply(200,"application/javascript",playbackScript);return;}
         if (path == "/" || path == "/receiver") {
             std::string page = multiWebPage; auto offset = page.find("__CONTROL_TOKEN__"); page.replace(offset, 17, token);
@@ -446,7 +465,8 @@ bool MultiWeb::takeCommand(MultiCommand& command) {
     std::lock_guard<std::mutex> lock(p_->mutex); if (p_->commands.empty()) return false;
     command = p_->commands.front(); p_->commands.pop_front(); return true;
 }
-void MultiWeb::setRadios(const std::vector<DeviceInfo>& radios, int selected, double gain) { std::lock_guard<std::mutex> lock(p_->mutex); p_->radios = radios; p_->selected = selected; p_->radiosScanned = true; p_->gain = gain; }
+void MultiWeb::setInfoFolder(const std::filesystem::path& folder) { p_->infoFolder = folder; }
+void MultiWeb::setRadios(const std::vector<DeviceInfo>& radios, int selected, double gain) { std::lock_guard<std::mutex> lock(p_->mutex); p_->radios = radios; p_->selected = selected; p_->radiosScanned = true; ++p_->radioLists; p_->gain = gain; }
 void MultiWeb::setDecodeRatio(double ratio) { p_->decodeRatio = ratio; }
 void MultiWeb::setGainOptimise(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->gainOptimise = json; }
 void MultiWeb::setLnbs(const std::vector<double>& mhz) { std::lock_guard<std::mutex> lock(p_->mutex); p_->lnbs = mhz; }

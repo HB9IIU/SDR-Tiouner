@@ -578,10 +578,10 @@ void listSdrplay(std::vector<DeviceInfo>& out) {
             continue;
         }
         // one entry per antenna socket on the radios that have several, so the user picks the one the antenna is on (the first is what
-        // OnAir used before); the RSP2's and the RSPduo's high-impedance HF inputs (1 kHz - 30 MHz) come last
+        // OnAir used before). The high-impedance inputs of the RSP2 and RSPduo are not listed: they end at 30 MHz, below the LNB's IF
         std::vector<std::string> ports;
-        if (dv.hwVer == sp::kRspDuo) ports = {"Tuner 1", "Tuner 2", "Tuner 1 Hi-Z"};
-        else if (dv.hwVer == sp::kRsp2) ports = {"antenna A", "antenna B", "Hi-Z"};
+        if (dv.hwVer == sp::kRspDuo) ports = {"Tuner 1", "Tuner 2"};
+        else if (dv.hwVer == sp::kRsp2) ports = {"antenna A", "antenna B"};
         else if (dv.hwVer == sp::kRspDx || dv.hwVer == sp::kRspDxR2) ports = {"antenna A", "antenna B", "antenna C"};
         if (ports.empty()) ports = {""};
         for (size_t pi = 0; pi < ports.size(); pi++) {
@@ -597,7 +597,6 @@ void listSdrplay(std::vector<DeviceInfo>& out) {
         d.settings = sdrplaySettings(dv.hwVer);
         // the RSPs tune 1 kHz (RSP1: 10 kHz) to 2 GHz (configure clamps to that): listed, so that the app warns instead
         d.minFreqHz = dv.hwVer == sp::kRsp1 ? 10e3 : 1e3; d.maxFreqHz = 2e9;
-        if (ports[pi].find("Hi-Z") != std::string::npos) d.maxFreqHz = kHiZTopHz;   // the high-impedance HF input
         fprintf(stderr, "SDRplay: found %s\n", d.name.c_str());
         found.push_back(d);
         }

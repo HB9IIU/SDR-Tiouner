@@ -96,6 +96,7 @@ struct DeviceInfo {
     enum Kind { Synthetic, File, HackRF, Soapy, Native } kind = Synthetic;   // Native: a radio driven by its own library (experimental), see source_native.cpp
     std::string name;   // display name
     std::string serial; // HackRF serial / file path
+    std::vector<std::string> formerNames;   // names this radio was listed under before (a Pluto: one per address): its saved settings are found by them
     std::string board;  // "HackRF One", "HackRF Pro", "airspy", "sdrplay", ...
     // generic radios (SoapySDR)
     std::string soapyArgs;     // device arguments, e.g. "driver=airspy,serial=..."

@@ -1,17 +1,19 @@
 #pragma once
 #include "dect2/multi_receiver.h"
 #include <chrono>
+#include <filesystem>
 #include <memory>
 #include <string>
 
 struct MultiCommand {
-    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, CalibrationPromptSeen, Shutdown, RecordSet, RecordOpen, LnbSet, DecodeSet, IgnoreSet, GainOptimise, MirrorSet } action;
+    enum Action { RadioStart, RadioStop, RadioRefresh, ChannelCreate, ChannelSet, GainSet, UdpSet, Calibrate, AlignCapture, PositionCapture, CalibrationPromptSeen, Shutdown, RecordSet, RecordOpen, LnbSet, DecodeSet, IgnoreSet, GainOptimise, MirrorSet, ResetSettings } action;
     int device = -1;
     unsigned id = 0;
     double gain = 30;
     bool automaticGain = true;
     dect2::ChannelConfig channel;
     double centreMhz = 10495;         // PositionCapture: satellite centre of the RX window; IgnoreSet: the frequency of the station
+    bool beaconOn = false;           // GainOptimise: switch the beacon on first
     bool ignore = true;              // IgnoreSet: false takes the station up again
     bool cancel = false;             // GainOptimise: stop a running one
     bool mirrored = false;           // MirrorSet: turn the spectrum of this radio round
@@ -45,6 +47,7 @@ public:
     // The calibration status of the frequency correction as a JSON object, passed through to the page ("calibration" in the state)
     void setCalibration(const std::string& json);
     // The load of this program on the PC (see multi_load.h) as a JSON object, passed through to the page ("load" in the state)
+    void setInfoFolder(const std::filesystem::path& folder);   // the "Tested radios" page and its pictures; call before start()
     void setLoad(const std::string& json);   // shown on the page, which edits them with /api/udp   // "" = no UDP stream for the channel right now
     std::vector<uint16_t> batcFrame() const;
     void setDecodeRatio(double ratio);

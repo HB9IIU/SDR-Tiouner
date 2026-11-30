@@ -5,6 +5,8 @@
 #include "dect2/rate_choice.h"
 #include "dect2/ring.h"
 #include "native_common.h"
+#include <algorithm>
+#include <cstring>
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -671,11 +673,34 @@ DeviceInfo plutoEntry(const std::string& uri, const std::string& desc, bool prob
 double plutoLinkRate(const std::string& uri) { return usbLinkRate(uri); }
 DeviceInfo plutoDevice(const std::string& uri) { DeviceInfo d = plutoEntry(uri, "", false); d.steadyRateHz = 0; return d; }
 
+// The same Pluto is found several ways (its address, its .local name, USB): it is listed once, told apart by its serial number
 void listPluto(std::vector<DeviceInfo>& out) {
     if (!iio().ok && !iio().v1) return;
+    struct Found { std::string uri, desc, serial, model; };
+    std::vector<Found> found;
+    auto known = [&](const std::string& uri) {
+        for (const auto& f : found) if (f.uri == uri) return true;
+        return false;
+    };
+    // what the board says about itself; false: it answers and is no AD9361 board
+    auto identify = [&](Found& f) {
+        f.serial = serialIn(f.desc);
+        if (iio().v1 || !iio().context_get_attr_value) return true;
+        IioApi::iio_context* c = iio().create_context_from_uri(f.uri.c_str());
+        if (!c) return true;
+        const bool pluto = iio().context_find_device(c, "ad9361-phy") != nullptr;
+        if (const char* v = iio().context_get_attr_value(c, "hw_serial")) f.serial = v;
+        if (const char* v = iio().context_get_attr_value(c, "hw_model")) f.model = v;
+        const bool tez = isTezukaFw(iio().context_get_attr_value(c, "fw_version"));
+        iio().context_destroy(c);
+        std::lock_guard<std::mutex> lk(gRangeMu);
+        gTezuka[f.uri] = tez;
+        return pluto;
+    };
     auto add = [&](const std::string& uri, const std::string& desc) {
-        for (const auto& d : out) if (d.board == "pluto" && d.nativeArgs == uri) return;
-        out.push_back(plutoEntry(uri, desc, true));
+        if (known(uri)) return;
+        Found f{uri, desc, {}, {}};
+        if (identify(f)) found.push_back(f);
     };
     // USB, plus the boards that announce themselves on the network (mDNS). A libiio built without DNS-SD fails the whole "usb:ip" scan, and
     // libiio 0.19 knows only one backend per scan: then USB alone
@@ -702,17 +727,51 @@ void listPluto(std::vector<DeviceInfo>& out) {
         // ... and anything on this PC's own networks that answers on the IIO port and has the AD9361 (every address of each /24, in parallel)
         for (const std::string& ip : lanIiod(400)) {
             const std::string uri = "ip:" + ip;
-            bool known = false;
-            for (const auto& d : out) if (d.board == "pluto" && d.nativeArgs == uri) known = true;
-            if (known) continue;
-            if (IioApi::iio_context* c = iio().create_context_from_uri(uri.c_str())) {
-                const bool pluto = iio().context_find_device(c, "ad9361-phy") != nullptr;
-                iio().context_destroy(c);
-                if (pluto) add(uri, "");
-            }
+            if (known(uri)) continue;
+            Found f{uri, "", {}, {}};
+            if (identify(f) && !f.model.empty()) found.push_back(f);
         }
     }
     if (const char* u = getenv("DECT2_PLUTO_URI")) add(u, "");   // a PlutoSDR on the network, e.g. ip:192.168.2.1
+
+    // which way to a board is used: its own network address, then USB, then the USB cable's network address, then a name
+    auto rank = [](const std::string& uri) {
+        if (uri.rfind("usb:", 0) == 0) return 1;
+        if (uri == "ip:192.168.2.1") return 2;
+        const bool numbers = uri.size() > 3 && uri.find_first_not_of("0123456789.", 3) == std::string::npos;
+        return numbers ? 0 : 3;
+    };
+    std::stable_sort(found.begin(), found.end(), [&](const Found& x, const Found& y) { return rank(x.uri) < rank(y.uri); });
+    std::vector<bool> done(found.size(), false);
+    for (size_t i = 0; i < found.size(); ++i) {
+        if (done[i]) continue;
+        const Found& best = found[i];
+        std::string host, model;
+        std::vector<std::string> former;
+        for (size_t j = i; j < found.size(); ++j) {
+            if (done[j] || (j != i && (best.serial.empty() || found[j].serial != best.serial))) continue;
+            done[j] = true;
+            const std::string& uri = found[j].uri;
+            former.push_back("PlutoSDR " + uri + " (native, experimental)");
+            former.push_back("PlutoSDR (" + uri + ") (native, experimental)");
+            const size_t local = uri.rfind(".local");
+            if (uri.rfind("ip:", 0) == 0 && local != std::string::npos && local + 6 == uri.size() && (host.empty() || host == "pluto.local")) host = uri.substr(3);
+            if (model.empty()) model = found[j].model;
+        }
+        DeviceInfo d = plutoEntry(best.uri, best.desc, true);
+        // "pluto.local" is the factory name: another board answering to it (two Plutos on USB share it) is better named by its model
+        if (host == "pluto.local" && !model.empty() && model.rfind("Analog Devices", 0) != 0) host.clear();
+        if (host.empty()) {   // no network name known: the board's model, shortened
+            host = model.substr(0, model.find(" ("));
+            for (const char* prefix : {"Analog Devices ", "PlutoSDR "})
+                if (host.rfind(prefix, 0) == 0) host.erase(0, std::strlen(prefix));
+        }
+        const std::string address = best.uri.rfind("usb:", 0) == 0 ? std::string("USB") : best.uri.substr(best.uri.rfind("ip:", 0) == 0 ? 3 : 0);
+        d.name = "PlutoSDR " + (host.empty() ? std::string() : host + " - ") + address + " (native, experimental)";
+        d.serial = best.serial;
+        d.formerNames = former;
+        out.push_back(d);
+    }
 }
 
 std::unique_ptr<IqSource> makePluto(const DeviceInfo& d) {

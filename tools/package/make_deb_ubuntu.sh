@@ -50,6 +50,10 @@ install -m 755 "$WORK/mtx/mediamtx" "$ROOT/opt/sdr-tiouner/mediamtx"
 # the clean settings of the source tree, taken from git so that local changes to the file never reach a package
 git show HEAD:multi-receiver.ini | tr -d '\r' > "$ROOT/opt/sdr-tiouner/multi-receiver.ini"
 chmod 644 "$ROOT/opt/sdr-tiouner/multi-receiver.ini"
+# the "Tested radios" page the program serves
+install -d -m 755 "$ROOT/opt/sdr-tiouner/tested-devices"
+text docs/tested-devices/index.html "$ROOT/opt/sdr-tiouner/tested-devices/index.html" 644
+install -m 644 docs/tested-devices/*.jpg docs/tested-devices/*.png "$ROOT/opt/sdr-tiouner/tested-devices/"
 text packaging/linux/sdr-tiouner "$ROOT/usr/bin/sdr-tiouner" 755
 text packaging/linux/sdr-tiouner.desktop "$ROOT/usr/share/applications/sdr-tiouner.desktop" 644
 install -m 644 packaging/linux/sdr-tiouner.png "$ROOT/usr/share/icons/hicolor/256x256/apps/sdr-tiouner.png"

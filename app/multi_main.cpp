@@ -281,6 +281,7 @@ int main(int argc, char** argv) {
         for (const auto& channel : settings.channels)   // a saved channel outside this capture is left out, not a reason to stop
             if (!receiver.create(channel)) std::cerr << "Channel at " << channel.satelliteMhz << " MHz does not fit the IQ capture: left out" << std::endl;
         MultiWeb web(receiver); std::string error;
+        web.setInfoFolder(executable / "tested-devices");
         if (!web.start(settings.port, settings.videoBase, error)) {
             if (open && error.rfind("Already running", 0) == 0) openUrl("http://127.0.0.1:" + std::to_string(settings.port) + "/");   // a second double-click: show the one that runs
             throw std::runtime_error(error);
@@ -303,6 +304,29 @@ int main(int argc, char** argv) {
                 DeviceInfo f; f.kind = DeviceInfo::File; f.name = "IQ file " + iqFile; f.serial = iqFile; f.maxRateHz = iqRate; f.minRateHz = iqRate;
                 radios.push_back(f);
             }
+            // settings saved under a former name of a radio (a Pluto used to be told apart by its address) move to the radio
+            bool moved = false;
+            for (const auto& d : radios) {
+                const std::string key = radioKey(d);
+                for (std::string old : d.formerNames) {
+                    for (auto& c : old) if (c == ',' || c == '\n' || c == '\r') c = ' ';
+                    if (old == key) continue;
+                    auto carry = [&](auto& map) {
+                        const auto it = map.find(old);
+                        if (it == map.end()) return;
+                        map.emplace(key, it->second); map.erase(old); moved = true;
+                    };
+                    carry(settings.rxPositions); carry(settings.manualGains); carry(settings.mirrors); carry(settings.lnbs); carry(settings.calibrationPromptSeen);
+                    for (size_t i = settings.calibrations.size(); i-- > 0;) {
+                        if (settings.calibrations[i].key != old) continue;
+                        if (findCalibration(settings, key)) settings.calibrations.erase(settings.calibrations.begin() + i);
+                        else settings.calibrations[i].key = key;
+                        moved = true;
+                    }
+                    if (settings.lastRadio == old) { settings.lastRadio = key; moved = true; }
+                }
+            }
+            if (moved) try { persist(); } catch (const std::exception& e) { std::cerr << e.what() << '\n'; }
             // The radio picked when the page opens: the first that can do the full band (9+ Msps): SDRplay, Airspy, PlutoSDR, HackRF, then the rest.
             auto rank = [](const DeviceInfo& d) {
                 auto has = [&](const char* name) { return d.board.find(name) != std::string::npos || d.soapyArgs.find(name) != std::string::npos; };
@@ -318,7 +342,7 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < radios.size(); ++i) { const int r = rank(radios[i]); if (r < best) { best = r; selected = (int)i; } }
             // the radio used last time, when it is still there, wins over the ranking (even a slow one: it was the user's own choice)
             if (!settings.lastRadio.empty())
-                for (size_t i = 0; i < radios.size(); ++i) if (radioLabel(radios[i]) == settings.lastRadio) selected = (int)i;
+                for (size_t i = 0; i < radios.size(); ++i) if (radioLabel(radios[i]) == settings.lastRadio || radioKey(radios[i]) == settings.lastRadio) selected = (int)i;
             // nothing chosen yet (only a radio too slow for the whole band, such as an RTL-SDR, is connected): it is still the one to offer
             if (selected < 0 && !radios.empty()) selected = 0;
             publishLnbs();
@@ -398,6 +422,15 @@ int main(int argc, char** argv) {
                     optimiser.cancel(); windowBack();
                     if (receiver.running()) receiver.setGain(optimising.automatic, optimising.gain);
                 }
+                if (command.action == MultiCommand::ResetSettings) {
+                    // the old file is kept as .backup, the shipped values are written (the ports stay: the page is reached on them) and the app ends
+                    if (fs::exists(configPath)) { fs::path backup = configPath; backup += ".backup"; fs::copy_file(configPath, backup, fs::copy_options::overwrite_existing); }
+                    Settings fresh; fresh.capture.maxChannels = 10;
+                    fresh.port = settings.port; fresh.videoBase = settings.videoBase; fresh.rtspBase = settings.rtspBase; fresh.iceBase = settings.iceBase;
+                    save(configPath, fresh);
+                    std::cout << "All settings were reset: SDR-Tiouner is closing." << std::endl;
+                    quit = true; continue;   // nothing after this may write the old settings back
+                }
                 if (command.action == MultiCommand::Shutdown) quit = true;
                 else if (command.action == MultiCommand::RadioStop) { receiver.stop(); web.setMessage("Shared capture stopped"); }
                 else if (command.action == MultiCommand::RadioRefresh) { if (!receiver.running()) refresh(); }
@@ -446,7 +479,8 @@ int main(int argc, char** argv) {
                         } else error = "Radio is no longer listed; refresh radios";
                         web.setRadios(radios, selected, settings.gain);
                         if (started) {
-                            settings.lastRadio = radioLabel(radios[selected]);
+                            // a radio with former names changes its listed name with its address: remembered by its key instead
+                            settings.lastRadio = radios[selected].formerNames.empty() ? radioLabel(radios[selected]) : radioKey(radios[selected]);
                             // The window is at the saved position (else the middle of the band), set above. A radio narrower than the band says so.
                             const double actualRate = receiver.sampleRate();
                             const bool rtlRadio = radios[selected].board == "rtlsdr";
@@ -490,6 +524,19 @@ int main(int argc, char** argv) {
                     const auto status = receiver.gainStatus();
                     unsigned beacon = 0;
                     for (const auto& ch : receiver.channels()) if (ch.config.enabled && std::abs(ch.config.satelliteMhz - kBeaconMhz) < .01) beacon = ch.id;
+                    // asked for on the page: the beacon, switched off, is switched on again; the measuring then waits for it to lock
+                    double lockSeconds = 0;
+                    if (!beacon && command.beaconOn && receiver.running() && !calibration.phase && !optimiser.active()) {
+                        follower.ignore(receiver, kBeaconMhz, false, steady());
+                        web.setIgnored(follower.ignoredJson());
+                        const auto list = receiver.channels();
+                        unsigned slot = 0;
+                        for (const auto& ch : list) if (!ch.config.enabled) { slot = ch.id; break; }
+                        if (!slot) slot = receiver.create({kBeaconMhz, kBeaconRate, 0, false});
+                        if (!slot && !list.empty()) slot = list.front().id;
+                        std::string problem;
+                        if (slot && receiver.configure(slot, {kBeaconMhz, kBeaconRate, 0, true}, problem, true)) { beacon = slot; lockSeconds = 3; }
+                    }
                     if (!receiver.running()) error = "Start receiving first";
                     else if (calibration.phase) error = "Wait for the offset measurement to finish";
                     else if (optimiser.active()) error = "The gain is already being optimised";
@@ -505,7 +552,7 @@ int main(int argc, char** argv) {
                             optimising.windowMhz = (capture.centerIfHz + lnb - correction) / 1e6;
                             receiver.setCenterIf(rate < 3e6 ? beaconIf : receiver.alignTargetsMhz()[0] * 1e6 - lnb + correction);
                         }
-                        optimiser.start(steady(), status.minimum, status.maximum);
+                        optimiser.start(steady() + lockSeconds, status.minimum, status.maximum);
                         receiver.setGain(false, optimiser.gain());
                     }
                 } else if (command.action == MultiCommand::MirrorSet) {

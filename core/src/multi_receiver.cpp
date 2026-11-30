@@ -199,7 +199,7 @@ struct Channel {
 struct MultiReceiver::Impl {
     MultiConfig config;
     std::atomic<double> rate;
-    IqRing ring{1u << 20}; // 8 MiB, rather than one full wideband ring per decoder
+    IqRing ring{1u << 23}; // 64 MiB, 0.7 s at 12 Msps: a short stall of the PC loses nothing. One ring, not one per decoder
     std::unique_ptr<IqSource> source;
     std::atomic<bool> active{false}, quit{false};
     std::atomic<bool> mirrored{false};

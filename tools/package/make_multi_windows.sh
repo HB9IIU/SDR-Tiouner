@@ -38,6 +38,8 @@ fi
 # itself to give on request. The contact in the offer comes from SDR_TIOUNER_CONTACT (an e-mail address or a web page).
 sed -e "s/BUILD_DATE/$(date +%Y-%m-%d)/" -e "s|CONTACT_TO_BE_FILLED_IN|${SDR_TIOUNER_CONTACT:-CONTACT_TO_BE_FILLED_IN}|" SOURCE-OFFER.txt > "$OUT/SOURCE-OFFER.txt"
 cp third_party/bootstrap/LICENSE "$OUT/Bootstrap-LICENSE.txt"
+# the "Tested radios" page the program serves
+rm -rf "$OUT/tested-devices"; cp -r docs/tested-devices "$OUT/tested-devices"
 # (the list takes a couple of minutes: it asks the package database for every library; it is kept in build-windows, delete it to make it again)
 [ -f build-windows/THIRD-PARTY-NOTICES.txt ] || bash tools/package/gen_third_party_notices.sh "$OUT" build-windows/THIRD-PARTY-NOTICES.txt
 cp build-windows/THIRD-PARTY-NOTICES.txt "$OUT/THIRD-PARTY-NOTICES.txt"
