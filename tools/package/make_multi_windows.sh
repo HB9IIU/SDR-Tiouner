@@ -19,6 +19,7 @@ if [ ! -d "$BASE" ]; then echo "runtime/windows-base is missing: see runtime/REA
 cp "$BASE"/*.dll "$OUT/"
 cp "$BASE"/mediamtx.exe "$BASE"/ffmpeg.exe "$BASE"/MediaMTX-LICENSE.txt "$OUT/"
 cp "$BASE"/LICENSE.txt "$OUT/"
+cp ADDITIONAL-TERMS.md "$OUT/"
 if [ -d "$BASE/lib" ]; then cp -r "$BASE/lib" "$OUT/"; fi
 # the radio libraries (loaded at run time from the program's folder; native_common.h libNames). The Airspy library is the close-order patched 1.0.10.
 for lib in libairspy.dll libhackrf.dll libiio.dll librtlsdr.dll libbladeRF.dll libairspyhf.dll LimeSuite.dll; do
@@ -54,7 +55,6 @@ rm -f build-windows/SDR-Tiouner-source.zip
 git archive --format=zip -o build-windows/SDR-Tiouner-source.zip HEAD
 if grep -q CONTACT_TO_BE_FILLED_IN "$OUT/SOURCE-OFFER.txt"; then echo "WARNING: SOURCE-OFFER.txt has no contact yet: set SDR_TIOUNER_CONTACT before giving the package to anyone"; fi
 cp MULTI_RECEIVER.md "$OUT/README.md"
-cp AUTO_MONITOR.md "$OUT/AUTO_MONITOR.md"
 cp LAN_VIEWING.md "$OUT/LAN_VIEWING.md"
 cp tools/package/enable_lan_windows.ps1 "$OUT/Enable-LAN.ps1"
 printf '@echo off\r\ncd /d "%%~dp0"\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%%~dp0Enable-LAN.ps1"\r\npause\r\n' > "$OUT/Enable LAN access.cmd"

@@ -398,6 +398,10 @@ int main(int argc, char** argv) {
             web.setMessage(std::string("Synthetic IQ test: DVB-S2 at 10491.500 and ") + (bothS2 ? "DVB-S2" : "DVB-S") + " at 10496.500 MHz, both 1500 kS/s.");
         }
         std::signal(SIGINT, interrupted); std::signal(SIGTERM, interrupted);
+#ifndef _WIN32
+        std::signal(SIGHUP, interrupted);   // the terminal window was closed: end like Quit, so everything is written
+        std::signal(SIGPIPE, SIG_IGN);      // writing to a connection the other side has closed is an error, not the end of the program
+#endif
         const std::string url = "http://127.0.0.1:" + std::to_string(settings.port) + "/";
         std::cout << "SDR-Tiouner: " << url << "\nOne wideband radio; cap " << settings.capture.maxChannels << " channels.\nOpen the page in your browser; use Quit on the page or press Ctrl+C here to exit. Closing the page also quits, after 15 seconds.\n" << std::flush;
         if (open) openUrl(url);

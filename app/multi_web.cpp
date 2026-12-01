@@ -9,6 +9,9 @@
 #include "batc_ws.h"
 #include "batc_chat.h"
 #include "netcompat.h"
+#ifndef _WIN32
+#include <fcntl.h>
+#endif
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -436,6 +439,9 @@ bool MultiWeb::start(int port, int videoBase, std::string& error) {
     const int reuse = 1;
     if (p_->listener != kBadSock) setsockopt(p_->listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
 #endif
+#ifndef _WIN32
+    if (p_->listener != kBadSock) fcntl(p_->listener, F_SETFD, FD_CLOEXEC);   // not for the browser and the helpers started from here
+#endif
     if (p_->listener == kBadSock || bind(p_->listener, (sockaddr*)&address, sizeof address) != 0 || listen(p_->listener, 16) != 0) {
         if (p_->listener != kBadSock) sockClose(p_->listener); p_->listener = kBadSock;
         error = answersAsSdrTiouner(port) ? "Already running at http://127.0.0.1:" + std::to_string(port) + "/ : use that one, or close it first."
@@ -458,6 +464,9 @@ bool MultiWeb::start(int port, int videoBase, std::string& error) {
     p_->acceptor = std::thread([this] {
         while (p_->running) {
             auto socket = accept(p_->listener, nullptr, nullptr); if (socket == kBadSock) break;
+#ifndef _WIN32
+            fcntl(socket, F_SETFD, FD_CLOEXEC);
+#endif
             std::lock_guard<std::mutex> lock(p_->mutex);
             if (!p_->running || p_->connections.size() >= 24) sockClose(socket);
             else { p_->connections.push_back(socket); p_->cv.notify_one(); }

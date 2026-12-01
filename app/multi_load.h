@@ -1,6 +1,7 @@
 // The load this program puts on the PC: CPU (as a share of the whole machine, all logical cores) and memory of the receiver itself and of the
 // helper programs it started (ffmpeg for the browser video, MediaMTX for WebRTC). Called about once a second from the main loop.
 #pragma once
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -17,6 +18,10 @@
 #include <windows.h>
 #include <psapi.h>
 #include <tlhelp32.h>
+#elif defined(__linux__)
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
 #endif
 
 struct LoadSample {
@@ -79,6 +84,54 @@ public:
         last_ = now;
         out.valid = valid_;
         valid_ = true;
+#elif defined(__linux__)
+        const auto now = std::chrono::steady_clock::now();
+        const double dt = std::chrono::duration<double>(now - last_).count();
+        const double cores = std::max(1L, sysconf(_SC_NPROCESSORS_ONLN)), tick = std::max(1L, sysconf(_SC_CLK_TCK));
+        const double pageMb = sysconf(_SC_PAGESIZE) / 1048576.0;
+
+        // /proc/<pid>/stat: "pid (name) state parent ... user system ... resident-pages ..."
+        struct Entry { long parent = 0; uint64_t used = 0; long pages = 0; std::string name; };
+        std::map<long, Entry> all;
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it("/proc", ec), end; !ec && it != end; it.increment(ec)) {
+            const long pid = std::atol(it->path().filename().c_str());
+            if (pid <= 0) continue;
+            std::ifstream in(it->path() / "stat");
+            std::string line;
+            if (!std::getline(in, line)) continue;
+            const auto open = line.find('('), close = line.rfind(')');
+            if (open == std::string::npos || close == std::string::npos) continue;
+            std::istringstream fields(line.substr(close + 1));
+            std::string word;
+            Entry e; e.name = line.substr(open + 1, close - open - 1);
+            for (int field = 3; field <= 24 && fields >> word; ++field) {
+                if (field == 4) e.parent = std::atol(word.c_str());
+                else if (field == 14 || field == 15) e.used += std::strtoull(word.c_str(), nullptr, 10);
+                else if (field == 24) e.pages = std::atol(word.c_str());
+            }
+            all[pid] = e;
+        }
+        // this process and the video helpers below it (not the web browser, which may also have been started from here)
+        const long self = getpid();
+        std::map<long, uint64_t> cpu;
+        for (const auto& [pid, e] : all) {
+            const bool ffmpeg = e.name == "ffmpeg", mediamtx = e.name == "mediamtx";
+            if (pid != self && !((ffmpeg || mediamtx) && e.parent == self)) continue;
+            cpu[pid] = e.used;
+            double pct = 0;
+            const auto before = previous_.find(pid);
+            if (valid_ && dt > 0.05 && before != previous_.end() && e.used >= before->second) pct = (e.used - before->second) / tick / dt / cores * 100.0;
+            const double mb = e.pages * pageMb;
+            if (ffmpeg) { out.ffmpegPct += pct; out.ffmpegMb += mb; }
+            else if (mediamtx) { out.mediamtxPct += pct; out.mediamtxMb += mb; }
+            else { out.receiverPct += pct; out.receiverMb += mb; }
+            ++out.processes;
+        }
+        previous_ = std::move(cpu);
+        last_ = now;
+        out.valid = valid_;
+        valid_ = true;
 #endif
         return out;
     }
@@ -95,6 +148,8 @@ public:
 private:
 #ifdef _WIN32
     std::map<DWORD, uint64_t> previous_;
+#elif defined(__linux__)
+    std::map<long, uint64_t> previous_;
 #endif
     std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
     bool valid_ = false;

@@ -4,15 +4,15 @@ A receiver for the QO-100 wideband transponder that decodes several DVB-S/S2 cha
 
 ![The receiver page with four stations locked](docs/images/receiver.png)
 
-It is built on top of [OnAir](https://github.com/adswill/OnAir). The receiver itself (demodulation, decoding, the radio drivers) is the work of the OnAir authors, not mine. What I added is the multi-channel web interface, the Auto Monitor and the Windows packaging. See [Credits](#credits).
+It is built on top of [OnAir](https://github.com/adswill/OnAir). The receiver itself (demodulation, decoding, the radio drivers) is the work of the OnAir authors, not mine. What I added is the multi-channel web interface and the Windows packaging. See [Credits](#credits).
 
 ## What it does
 
 One radio captures the whole transponder (10 Msps, 10490.5 to 10499.5 MHz). Each channel gets its own decoder, up to 10 by default. You open a page in your browser and see the spectrum and a card for every channel with its SNR, MER, level, mode, service name, and the video with audio. The BATC wideband spectrum is shown at the top and you can click on it to tune.
 
-The **Auto Monitor** page (`/monitor`) works on its own: it starts the radio, shows the beacon first, then scans the band above it using the BATC spectrum and opens a new card for every station it finds. When a station goes away its card goes too.
+The page follows the band by itself: it puts one channel on the beacon and one on every transmission it sees on the BATC spectrum, and takes a channel away when its station has gone. The **+** button adds a station that was missed. Each station's strength is shown against the beacon, and a station you do not want can be ignored with a tick box. The spectrum can be made compact, so that more cards fit on the screen, and the page can go full screen.
 
-![Auto Monitor with four stations found by itself](docs/images/auto-monitor.png)
+The **Heard** window keeps a log of the stations that were on the air and when, as a list or as a timeline of the day (in `heard.csv` next to the program). The BATC chat is in the page too.
 
 Every running channel is also sent as the untouched transport stream over UDP, so you can open it in VLC or OBS or record it, like with the MiniTiouner. The Record button in the menu does that for you: it writes the stream of every running channel (except the beacon) to a `recordings` folder.
 
@@ -32,25 +32,35 @@ The pages can also be opened from another PC on the same network, see [LAN_VIEWI
 
 If a radio can't deliver 10 Msps you get a narrower window of the band. The page shows which part, and which channels fit in it.
 
-## Getting started
+## Requirements
 
-You need Windows 10 or 11 (64-bit, a CPU with AVX2), a QO-100 receive chain with an LNB, and one of the radios above. The Auto Monitor also needs an internet connection, because it reads the BATC spectrum.
+- **Computer:** 64-bit PC, Intel or AMD, with Windows 10 or 11 (processor with AVX2)
+- **Processor:** 6 cores or more recommended. Tested successfully with an Intel Core i5-11600K. A 2-core laptop processor managed only 2 stations.
+- **Radio:** one of the radios listed under [Radios](#radios). SDRplay also needs the SDRplay API.
+- **Reception:** a QO-100 dish with LNB
+- **Browser:** any current web browser
+- **Internet:** needed for the BATC spectrum, which is used to find the stations
+
+**SDR-Tiouner will not work well with a weak processor**, because every station is decoded in software.
+
+## Getting started
 
 1. Download the latest zip from the [Releases](https://github.com/HB9IIU/SDR-Tiouner/releases) page of this repository. **Extract the whole zip** into a folder of your own (right-click, Extract All). Do not run the program from inside the zip.
 2. Run `Start SDR-Tiouner.cmd`. Your browser opens at `http://127.0.0.1:47321`.
-3. Choose your radio on the Receiver page and press **Start receiving**, or open **Auto Monitor**, which starts the radio by itself.
+3. Choose your radio on the page if it asks, and press **Start receiving** (it also starts by itself after a short countdown).
 4. To use the pages from another PC, run `Enable LAN access.cmd` once as administrator.
 
 Without a radio you can try `SDR-Tiouner.exe --demo`, which generates two test carriers.
 
-More details are in [MULTI_RECEIVER.md](MULTI_RECEIVER.md) and [AUTO_MONITOR.md](AUTO_MONITOR.md).
+More details are in [MULTI_RECEIVER.md](MULTI_RECEIVER.md).
 
 ## Things you should know
 
 - This is an early version (0.x) of a hobby project. I developed and tested it on Windows, mostly with the HackRF. The other radios got less testing. Please tell me what works and what doesn't.
-- The Auto Monitor only knows the band as BATC's receiver sees it. A weak station may not lock on your side, and only carriers whose plateau reaches 60% of the beacon's are tried.
-- I have not tried it on Linux or macOS.
-- **Updates.** A few seconds after the start, the program asks GitHub which release is the latest. If yours is older, the menu shows "Update x.y.z available", with a link to the release page. It downloads nothing and sends nothing about you. To switch it off, put `check_updates=0` in `multi-receiver.ini`. To update, extract the new zip into a new folder and copy your old `multi-receiver.ini` into it, so that you keep your radio, your measured frequency offsets and your settings.
+- Stations are found on the spectrum of BATC's receiver, so a weak station may be listed but not lock on your side.
+- This release is for Windows only.
+- Closing the last page of the program quits it after 15 seconds, also while it is recording.
+- **Updates.** A few seconds after the start, the program asks GitHub which release is the latest. If yours is older, the menu shows "Update x.y.z available", with a link to the release page. It downloads nothing and sends nothing about you. To switch it off, put `check_updates=0` in `multi-receiver.ini`. To update, extract the new zip into a new folder and copy your old `multi-receiver.ini` into it, so that you keep your radio, your measured frequency offsets and your settings. Copy `heard.csv` and `listening.csv` too if you want to keep the list of stations heard.
 
 ## If it doesn't work
 
@@ -86,6 +96,13 @@ To run the tests, build everything with `cmake --build build-windows -j8` and th
 ## Credits
 
 Nothing here would exist without **OnAir**. The receiver, the DVB-S/S2 decoding, the signal processing and the radio drivers come from [adswill](https://github.com/adswill) and the [OnAir contributors](https://github.com/adswill/OnAir/graphs/contributors), and all the credit for that part goes to them. I only built a multi-channel web interface and some packaging on top.
+
+Based on OnAir by Kristijonas Adomaitis - https://on-air.dev  
+OnAir contributors: https://github.com/adswill/OnAir/blob/main/CONTRIBUTORS.md
+
+Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+OnAir's additional attribution terms are in [ADDITIONAL-TERMS.md](ADDITIONAL-TERMS.md).
 
 One of those contributors is the well-known **Évariste Courjaud (F5OEO)** of the DATV community. His work in OnAir that this program relies on includes the 8-bit LDPC decoder for DVB-S2, the AVX2 resampler and the PlutoSDR discovery. Thank you, Évariste.
 
