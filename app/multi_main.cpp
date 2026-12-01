@@ -1,5 +1,7 @@
 #include "version.h"
 #include "multi_web.h"
+#include "heard_log.h"
+#include "service_label.h"
 #include "auto_monitor.h"
 #include "band_follow.h"
 #include "gain_optimise.h"
@@ -216,6 +218,39 @@ struct Publisher {
     std::chrono::steady_clock::time_point retryAt{};
 };
 }
+// The stations received now, for the log of stations heard: the locked channels other than the beacon. The strength is the one of the BATC
+// spectrum against its beacon, measured as the page measures it (the mean over the middle of the signal).
+static std::vector<HeardSample> heardSamples(const std::vector<ChannelStatus>& channels, const std::vector<uint16_t>& fft) {
+    auto level = [&](double mhz, double rateKs) {
+        if (fft.size() < 32) return 0.0;
+        const double per = (fft.size() - 1) / 9.0, half = std::max(.01, rateKs / 1000 * .25);
+        const long a = std::max(0L, std::lround((mhz - half - 10490.5) * per)), b = std::min((long)fft.size() - 1, std::lround((mhz + half - 10490.5) * per));
+        double sum = 0; long n = 0;
+        for (long i = a; i <= b; ++i) { sum += fft[i]; ++n; }
+        return n ? sum / n : 0.0;
+    };
+    constexpr double kPerDb = 65536.0 * 19 / 360;   // BATC frame units per dB
+    const double beacon = level(kBeaconMhz, 1500);
+    std::vector<HeardSample> samples;
+    for (const auto& ch : channels) {
+        const auto& tel = ch.telemetry;
+        if (!ch.config.enabled || !tel.tsLock || ch.packetAgeSeconds < 0 || ch.packetAgeSeconds >= 3 || std::fabs(ch.config.satelliteMhz - kBeaconMhz) < .3) continue;
+        const auto* service = stationService(ch.transport);
+        if (!service || service->name.empty()) continue;
+        HeardSample s;
+        s.callsign = recordingCallsign(ch.transport); s.name = service->name; s.info = service->provider;
+        for (auto& c : s.callsign) if (c == '_') c = '/';
+        const size_t portable = s.callsign.find('/');
+        if (portable != std::string::npos) s.callsign.resize(portable);
+        s.mode = std::string(tel.standard == 1 ? "DVB-S" : tel.standard == 3 ? "DVB-S2X" : "DVB-S2") + " " + tel.modulationName + " " + tel.codeRate;
+        s.codecs = stationCodecs(ch.transport); s.mer = tel.merDb;
+        s.mhz = ch.config.satelliteMhz; s.symbolRateKs = ch.config.symbolRate / 1000;
+        const double here = level(s.mhz, s.symbolRateKs);
+        if (beacon > 0 && here > 0) s.dbb = (here - beacon) / kPerDb;
+        samples.push_back(s);
+    }
+    return samples;
+}
 // Why a radio runs below the full band, in words the user can act on (the link was measured, or the radio is simply narrow)
 // A notice is "title\ntext": the page shows the first line as the title.
 static const char* kPositionHint = "Drag the shaded area on the BATC spectrum to choose which part you see.";
@@ -282,6 +317,12 @@ int main(int argc, char** argv) {
             if (!receiver.create(channel)) std::cerr << "Channel at " << channel.satelliteMhz << " MHz does not fit the IQ capture: left out" << std::endl;
         MultiWeb web(receiver); std::string error;
         web.setInfoFolder(executable / "tested-devices");
+        // beside the settings: the program folder holds everything
+        const fs::path heardPath = configPath.parent_path() / "heard.csv";
+        web.setHeardFile(heardPath);
+        HeardLog heard;
+        heard.open(heardPath, SDR_TIOUNER_VERSION);
+        auto nextHeard = std::chrono::steady_clock::now();
         if (!web.start(settings.port, settings.videoBase, error)) {
             if (open && error.rfind("Already running", 0) == 0) openUrl("http://127.0.0.1:" + std::to_string(settings.port) + "/");   // a second double-click: show the one that runs
             throw std::runtime_error(error);
@@ -652,6 +693,16 @@ int main(int argc, char** argv) {
             if (!demo && !calibration.phase && !optimiser.active())
                 follower.tick(receiver, web.batcFrame(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
             if (!receiver.running()) follower.reset();
+            if (!demo && std::chrono::steady_clock::now() >= nextHeard) {   // once a second: who is on the air
+                nextHeard = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+                std::vector<HeardSample> samples;
+                if (receiver.running() && !calibration.phase && !optimiser.active()) {
+                    samples = heardSamples(receiver.channels(), web.batcFrame());
+                    heard.listening((long long)std::time(nullptr));
+                }
+                heard.feed(samples, (long long)std::time(nullptr), selected >= 0 && selected < (int)radios.size() ? radios[selected].name : std::string());
+                web.setHeardOnAir(heard.onAirCsv());
+            }
             web.setIgnored(follower.ignoredJson());
             for (const auto& channel : receiver.channels()) {
                 auto& publisher = publishers[channel.id];
@@ -814,6 +865,7 @@ int main(int argc, char** argv) {
             web.setUpdate(updates.json());
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
+        heard.close((long long)std::time(nullptr), true);   // what is on the air now is written too
         updates.stop(); recorder.stopAll(); udpOutputs.stopAll(); publishers.clear(); web.stop(); receiver.stop(); return 0;
     } catch (const std::exception& e) { std::cerr << "SDR-Tiouner: " << e.what() << '\n'; return 1; }
 }

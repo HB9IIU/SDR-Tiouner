@@ -181,7 +181,7 @@ if(DECT2_BUILD_TESTS)
   list(APPEND DECT2_DATV_TESTS
     tests/test_beacon_calibration.cpp tests/test_ts.cpp
     tests/test_tsout_udp.cpp tests/test_nettuner_auth.cpp tests/test_browser_picture.cpp tests/test_iq_correct.cpp tests/test_offset_tune.cpp
-    tests/test_multi_receiver.cpp tests/test_auto_monitor.cpp
+    tests/test_multi_receiver.cpp tests/test_auto_monitor.cpp tests/test_heard_log.cpp
     tests/test_wideband_gain.cpp
     tests/test_iq_record.cpp tests/test_delivery_check.cpp
     tests/test_audio.cpp tests/test_conceal.cpp tests/test_crash_report.cpp tests/test_hls.cpp tests/test_png.cpp

@@ -48,6 +48,8 @@ public:
     void setCalibration(const std::string& json);
     // The load of this program on the PC (see multi_load.h) as a JSON object, passed through to the page ("load" in the state)
     void setInfoFolder(const std::filesystem::path& folder);   // the "Tested radios" page and its pictures; call before start()
+    void setHeardFile(const std::filesystem::path& file);   // the stations heard (heard.csv); call before start()
+    void setHeardOnAir(const std::string& csv);             // the transmissions still going on, same columns
     void setLoad(const std::string& json);   // shown on the page, which edits them with /api/udp   // "" = no UDP stream for the channel right now
     std::vector<uint16_t> batcFrame() const;
     void setDecodeRatio(double ratio);

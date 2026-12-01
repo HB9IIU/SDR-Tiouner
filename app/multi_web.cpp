@@ -126,6 +126,8 @@ struct MultiWeb::Impl {
     std::string ignored = "[]", gainOptimise = "{}";
     std::string calibration = "{\"state\":\"none\"}", load = "{}";
     std::filesystem::path infoFolder;   // set before the server starts
+    std::filesystem::path heardFile;    // likewise
+    std::string heardOnAir;             // under the mutex
     int selected = -1; bool radiosScanned = false;   // false until the first scan of the radios has finished
     unsigned radioLists = 0;   // counts the lists handed over: the page waits for a new one after Refresh
     double gain = 30;
@@ -361,6 +363,16 @@ struct MultiWeb::Impl {
         }
         if (method != "GET") { reply(405, "text/plain", "GET or POST required"); return; }
         if(path=="/assets/magic-eye.js") {reply(200,"application/javascript",magicEyeScript);return;}
+        // the stations heard: the file, then "#on-air" and the transmissions still going on, then "#listening" and the periods listened
+        if (path == "/api/heard") {
+            std::ostringstream content;
+            { std::ifstream file(heardFile, std::ios::binary); if (file) content << file.rdbuf(); }
+            content << "\n#on-air\n";
+            { std::lock_guard<std::mutex> lock(mutex); content << heardOnAir; }
+            content << "\n#listening\n";
+            { std::ifstream file(heardFile.parent_path() / "listening.csv", std::ios::binary); if (file) content << file.rdbuf(); }
+            reply(200, "text/plain; charset=utf-8", content.str()); return;
+        }
         // the "Tested radios" page: plain files of its one folder (a name with letters, digits, - and . only: nothing outside it)
         if (path.rfind("/tested-devices/", 0) == 0) {
             std::string name = path.substr(std::string("/tested-devices/").size());
@@ -466,6 +478,8 @@ bool MultiWeb::takeCommand(MultiCommand& command) {
     command = p_->commands.front(); p_->commands.pop_front(); return true;
 }
 void MultiWeb::setInfoFolder(const std::filesystem::path& folder) { p_->infoFolder = folder; }
+void MultiWeb::setHeardFile(const std::filesystem::path& file) { p_->heardFile = file; }
+void MultiWeb::setHeardOnAir(const std::string& csv) { std::lock_guard<std::mutex> lock(p_->mutex); p_->heardOnAir = csv; }
 void MultiWeb::setRadios(const std::vector<DeviceInfo>& radios, int selected, double gain) { std::lock_guard<std::mutex> lock(p_->mutex); p_->radios = radios; p_->selected = selected; p_->radiosScanned = true; ++p_->radioLists; p_->gain = gain; }
 void MultiWeb::setDecodeRatio(double ratio) { p_->decodeRatio = ratio; }
 void MultiWeb::setGainOptimise(const std::string& json) { std::lock_guard<std::mutex> lock(p_->mutex); p_->gainOptimise = json; }
