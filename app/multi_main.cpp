@@ -39,7 +39,7 @@ std::atomic<bool> quit{false};
 void interrupted(int) { quit = true; }
 struct Settings {
     MultiConfig capture;
-    int port = 47321, videoBase = 18900, rtspBase = 18560, iceBase = 18190;
+    int port = 47321, videoBase = 18900, rtspBase = 18560, iceBase = 18290;
     // the untouched TS of every running channel over UDP (host:base+id-1), for VLC / ffplay / OBS / recording
     bool udpOutput = true;
     bool checkUpdates = true;   // ask GitHub, a few seconds after the start, whether a newer release is out
@@ -142,7 +142,8 @@ Settings load(const fs::path& path) {
             else if (key == "http_port") settings.port = integer(1024,65000);
             else if (key == "video_port_base") settings.videoBase = integer(1024,65000);
             else if (key == "rtsp_port_base") settings.rtspBase = integer(1024,65000);
-            else if (key == "ice_port_base") settings.iceBase = integer(1024,65000);
+            else if (key == "ice_port_base") {   // 18190 was the default until 0.3.0; HB9 MultiTiouner uses it
+                settings.iceBase = integer(1024,65000); if (settings.iceBase == 18190) settings.iceBase = 18290; }
             else if (key == "udp_output") settings.udpOutput = integer(0,1) != 0;
             else if (key == "check_updates") settings.checkUpdates = integer(0,1) != 0;
             else if (key == "udp_port_base") settings.udpBase = integer(1024,65000);

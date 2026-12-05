@@ -10,6 +10,6 @@ With the default settings (10 channels), the ports are:
 
 - TCP 47321: web pages and control API.
 - TCP 18900–18909: WebRTC signalling (one per channel).
-- UDP 18190–18199: WebRTC media (one per channel).
+- UDP 18290–18299: WebRTC media (one per channel).
 
 RTSP publishing stays on loopback; FFmpeg continues reading the local MPEG-TS source. The receiver rejects arbitrary Host headers and non-private source addresses. Direct IPv4 URLs are supported; custom DNS names, IPv6, internet hosting, and port forwarding are not configured.

@@ -12,7 +12,8 @@ function Setting([string]$Name, [int]$Default) {
 }
 $web = Setting 'http_port' 47321
 $video = Setting 'video_port_base' 18900
-$media = Setting 'ice_port_base' 18190
+$media = Setting 'ice_port_base' 18290
+if ($media -eq 18190) { $media = 18290 }   # the old default, moved by the program too
 $count = Setting 'max_channels' 4
 if ($count -lt 1 -or $count -gt 16) { throw 'max_channels must be between 1 and 16.' }
 foreach ($port in @($web, $video, $media)) {

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (2026-12-01)
+## 0.3.0 (2026-12-05)
 
 A major rework: much of the program has been rebuilt since 0.2.0.
 
@@ -9,11 +9,13 @@ A major rework: much of the program has been rebuilt since 0.2.0.
 - **Stations heard:** a log of who was on the air and when (`heard.csv` and `listening.csv`), shown as a list or a timeline.
 - **Easier setup:** Optimise gain on the beacon, automatic frequency offset measurement, LNB frequency saved per radio, a mirrored spectrum (some HackRF clones) is corrected, and a "Reset all settings" link.
 - **More about each station:** video and audio codec and stream details on the cards, on-air time, H.266 playback.
-- **BATC chat** in the page.
+- **BATC chat** in the page, with a search box.
+- An **About** window: click the logo or the name at the top left.
 - **RTL-SDR** now decodes the beacon.
 - **Radios:** one entry per PlutoSDR, a larger sample buffer, SDRplay antennas that cannot be used are no longer listed. A **Tested radios** page tells what each radio did here.
 - Closing the last page now quits the program after 15 seconds, also while it is recording.
-- A symbol timing fix from OnAir 4.x. The OnAir credit is now shown at the bottom of the page.
+- A symbol timing fix from OnAir 4.x.
+- SDR-Tiouner and HB9 MultiTiouner can run at the same time: the WebRTC media ports moved to UDP 18290-18299 (an old `multi-receiver.ini` is moved along).
 - **It needs a reasonably powerful PC.** Tested successfully on a Windows 11 PC with an Intel Core i5-11600K (6 cores) and 16 GB of memory; a 2-core laptop processor from 2015 managed only 2 stations.
 - To upgrade, copy your `multi-receiver.ini` (and `heard.csv`, if you have one) into the new folder.
 

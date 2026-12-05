@@ -20,15 +20,15 @@ The pages can also be opened from another PC on the same network, see [LAN_VIEWI
 
 ## Radios
 
-| Radio | Notes |
-|---|---|
-| HackRF One | Native driver. This is the one I use every day. |
-| SDRplay RSP | Through the SDRplay API, which you install from SDRplay. I have an RSP2. |
-| Airspy R2 / Mini | Native driver, 10 Msps. |
-| PlutoSDR | USB or network. The speed of the link decides how much of the band you get. |
-| FISHBall-PlutoSky (Z7020-AD9361) | Appears in the list as a PlutoSDR (native driver). Over Ethernet it runs at the full 10 Msps without dropping samples, so you get the whole band. Over its USB connection it ran at only about 5 Msps. |
-| LimeSDR Mini | Needs USB 3 for the whole band, and the Microsoft Visual C++ Redistributable (x64), which most PCs already have. |
-| RTL-SDR | Only about 2.4 Msps: two channels start by themselves and more can be added, for stations inside the same narrow window. |
+| | Radio | Notes |
+|---|---|---|
+| <img src="docs/tested-devices/hackrf.jpg" alt="" width="110"> | HackRF One | Native driver. This is the one I use every day. |
+| <img src="docs/tested-devices/sdrplay-rsp2.jpg" alt="" width="110"> | SDRplay RSP | Through the SDRplay API, which you install from SDRplay. I have an RSP2. |
+| <img src="docs/tested-devices/airspy-r2.png" alt="" width="110"> | Airspy R2 / Mini | Native driver, 10 Msps. |
+| <img src="docs/tested-devices/pluto.jpg" alt="" width="110"> | PlutoSDR | USB or network. The speed of the link decides how much of the band you get. |
+| <img src="docs/tested-devices/plutosky.png" alt="" width="110"> | FISHBall-PlutoSky (Z7020-AD9361) | Appears in the list as a PlutoSDR (native driver). Over Ethernet it runs at the full 10 Msps without dropping samples, so you get the whole band. Over its USB connection it ran at only about 5 Msps. |
+| <img src="docs/tested-devices/limesdr-mini.jpg" alt="" width="110"> | LimeSDR Mini | Needs USB 3 for the whole band, and the Microsoft Visual C++ Redistributable (x64), which most PCs already have. |
+| <img src="docs/tested-devices/rtlsdr-v4.jpg" alt="" width="110"> | RTL-SDR | Only about 2.4 Msps: two channels start by themselves and more can be added, for stations inside the same narrow window. |
 
 If a radio can't deliver 10 Msps you get a narrower window of the band. The page shows which part, and which channels fit in it.
 

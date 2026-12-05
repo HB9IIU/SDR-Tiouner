@@ -56,7 +56,7 @@ If you have switched on Ubuntu's firewall (it is off by default), allow these po
 ```bash
 sudo ufw allow 47321/tcp
 sudo ufw allow 18900:18907/tcp
-sudo ufw allow 18190:18197/udp
+sudo ufw allow 18290:18297/udp
 ```
 
 ## Remove
