@@ -1,10 +1,12 @@
 # SDR-Tiouner
 
+**[Download the latest version for Windows](https://github.com/HB9IIU/SDR-Tiouner/releases/latest)**: extract the whole zip into a folder and run `Start SDR-Tiouner.cmd`.
+
 A receiver for the QO-100 wideband transponder that decodes several DVB-S/S2 channels at the same time from one SDR radio and shows the pictures in a web browser. I wrote it as a software alternative to the MiniTiouner, mainly for my own use, and I'm sharing it in case it is useful to somebody else.
 
 ![The receiver page with four stations locked](docs/images/receiver.png)
 
-It is built on top of [OnAir](https://github.com/adswill/OnAir). The receiver itself (demodulation, decoding, the radio drivers) is the work of the OnAir authors, not mine. What I added is the multi-channel web interface and the Windows packaging. See [Credits](#credits).
+SDR-Tiouner uses the DVB-S/S2 receiver code from [OnAir](https://github.com/adswill/OnAir). The demodulation, decoding, and signal processing are the work of Kristijonas Adomaitis (adswill) and the OnAir contributors. I built the multi-channel web interface and the Windows packaging around that receiver.
 
 ## What it does
 
@@ -15,8 +17,6 @@ The page follows the band by itself: it puts one channel on the beacon and one o
 The **Heard** window keeps a log of the stations that were on the air and when, as a list or as a timeline of the day (in `heard.csv` next to the program). The BATC chat is in the page too.
 
 Every running channel is also sent as the untouched transport stream over UDP, so you can open it in VLC or OBS or record it, like with the MiniTiouner. The Record button in the menu does that for you: it writes the stream of every running channel (except the beacon) to a `recordings` folder.
-
-The pages can also be opened from another PC on the same network, see [LAN_VIEWING.md](LAN_VIEWING.md).
 
 ## Radios
 
@@ -54,61 +54,24 @@ Without a radio you can try `SDR-Tiouner.exe --demo`, which generates two test c
 
 More details are in [MULTI_RECEIVER.md](MULTI_RECEIVER.md).
 
-## Things you should know
-
-- This is an early version (0.x) of a hobby project. I developed and tested it on Windows, mostly with the HackRF. The other radios got less testing. Please tell me what works and what doesn't.
-- Stations are found on the spectrum of BATC's receiver, so a weak station may be listed but not lock on your side.
-- This release is for Windows only.
-- Closing the last page of the program quits it after 15 seconds, also while it is recording.
-- **Updates.** A few seconds after the start, the program asks GitHub which release is the latest. If yours is older, the menu shows "Update x.y.z available", with a link to the release page. It downloads nothing and sends nothing about you. To switch it off, put `check_updates=0` in `multi-receiver.ini`. To update, extract the new zip into a new folder and copy your old `multi-receiver.ini` into it, so that you keep your radio, your measured frequency offsets and your settings. Copy `heard.csv` and `listening.csv` too if you want to keep the list of stations heard.
-
 ## If it doesn't work
 
-These are the things I ran into myself:
-
-- **Windows says a DLL is missing** (`libhackrf.dll`, `libwinpthread-1.dll`, `libgcc_s_seh-1.dll`, `libSoapySDR.dll` ...). The program was started without the files that belong to it, usually from inside the zip. Extract the whole zip first and start `Start SDR-Tiouner.cmd` from the extracted folder.
-- **The radio is not listed.** Unplug it, wait a few seconds and plug it in again, preferably into a port directly on the PC and not through an unpowered hub. Close every other program that may hold the radio: SDRplay and Airspy can only be used by one program at a time. For an SDRplay the SDRplay API must be installed, and then restart SDR-Tiouner.
-- **The radio is listed, but nothing locks and the page says the radio is not delivering samples.** A USB radio sometimes gets stuck, especially after a program was killed instead of closed. Close SDR-Tiouner with the **Close** button on the Receiver page, replug the radio and start again.
-- **"No beacon received".** Nothing at all is locking, so look at the dish, the LNB and the cable. The LNB needs its power (about 18 V on many LNBs) from somewhere: SDR-Tiouner does not switch on a bias-T of the radio.
-- **The beacon locks, then loses lock, then locks again.** Then the signal is just very close to what the decoder needs (SNR around 5 dB). Try the Gain slider: a weak signal sometimes needs more gain than Auto picks (watch for the red overload badge). The dish and the LNB matter most.
-- **The pages do not open from another PC.** Run `Enable LAN access.cmd` as administrator, once, on the receiver PC, and make sure the network is set to Private in Windows.
-
-If that does not solve it, please open an issue here (not with the OnAir team) and tell me the version, the radio, what the page says, and the text in the console window.
-
-## Building from source
-
-On Windows with [MSYS2](https://www.msys2.org/), in the UCRT64 shell:
-
-```bash
-pacman -S --needed mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja \
-  mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-hackrf mingw-w64-ucrt-x86_64-libusb \
-  mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-openssl
-git clone https://github.com/HB9IIU/SDR-Tiouner.git
-cd SDR-Tiouner
-cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-windows --target onair_multi -j8
-```
-
-That gives you `build-windows/onair_multi.exe`. To run it, `ffmpeg.exe`, `mediamtx.exe` and the radio libraries have to be next to it or on the `PATH`; [runtime/README.md](runtime/README.md) explains where they come from. The zip I publish is made with `bash tools/package/make_multi_windows.sh`, which needs the same files in `runtime/windows-base`.
-
-To run the tests, build everything with `cmake --build build-windows -j8` and then `ctest --test-dir build-windows`. They decode in real time, so they take a few minutes.
+Please describe the problem and [open an issue](https://github.com/HB9IIU/SDR-Tiouner/issues).
 
 ## Credits
 
-Nothing here would exist without **OnAir**. The receiver, the DVB-S/S2 decoding, the signal processing and the radio drivers come from [adswill](https://github.com/adswill) and the [OnAir contributors](https://github.com/adswill/OnAir/graphs/contributors), and all the credit for that part goes to them. I only built a multi-channel web interface and some packaging on top.
-
-Based on OnAir by Kristijonas Adomaitis - https://on-air.dev  
-OnAir contributors: https://github.com/adswill/OnAir/blob/main/CONTRIBUTORS.md
-
 Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+Based on OnAir by Kristijonas Adomaitis - https://on-air.dev
+OnAir contributors: https://github.com/adswill/OnAir/blob/main/CONTRIBUTORS.md
 OnAir's additional attribution terms are in [ADDITIONAL-TERMS.md](ADDITIONAL-TERMS.md).
 
-One of those contributors is the well-known **Évariste Courjaud (F5OEO)** of the DATV community. His work in OnAir that this program relies on includes the 8-bit LDPC decoder for DVB-S2, the AVX2 resampler and the PlutoSDR discovery. Thank you, Évariste.
+- LDPC decoder optimizations by Evariste Courjaud (F5OEO)
+- Additional DVB-S/S2 contributions by Arclamp
+- Magic eye inspired by the [Lynx DATV Receiver (G8YTZ)](https://github.com/G8YTZ/lynx-datv-receiver)
+- QO-100 wideband spectrum courtesy of the [BATC](https://batc.org.uk)
 
-The Magic Eye signal indicator was inspired by [Lynx DATV Receiver by G8YTZ](https://github.com/G8YTZ/lynx-datv-receiver); thank you to its author.
-
-Thanks also to BATC for the wideband spectrum feed, to the authors of the libraries used here (FFmpeg, MediaMTX, Bootstrap, miniaudio, libhackrf, libairspy, librtlsdr, libiio, LimeSuite, libbladeRF), and to SDRplay for their API. The licences of the components are listed in `THIRD-PARTY-NOTICES.txt` in the package.
+Thanks also to the authors of the libraries used here (FFmpeg, MediaMTX, Bootstrap, miniaudio, libhackrf, libairspy, librtlsdr, libiio, LimeSuite, libbladeRF), and to SDRplay for their API. The licences of the components are listed in `THIRD-PARTY-NOTICES.txt` in the package.
 
 I wrote this with a lot of help from Claude (Anthropic) as a coding assistant.
 
